@@ -162,20 +162,10 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
     .filter((m) => m.role !== 'system')
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
 
-  // Gemini flash is often briefly overloaded (503) and older models get retired
-  // (404), so try the configured model first, then any fallbacks, retrying
-  // transient statuses once with a short delay.
-  const models = Array.from(
-    new Set(
-      [
-        provider.model,
-        ...String(process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-flash-latest,gemini-2.5-flash')
-          .split(',')
-          .map((m) => m.trim())
-          .filter(Boolean),
-      ].filter(Boolean),
-    ),
-  );
+  const envModels = String(process.env.GEMINI_FALLBACK_MODELS ?? '')
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
 
   const body = JSON.stringify({
     ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
@@ -188,8 +178,13 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
   });
 
   let lastError: AIProviderError | undefined;
-  for (const model of models) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
+  let modelMissing = false;
+
+  // Google retires model names regularly (404) and briefly overloads them (503),
+  // so a single model is not reliable. Retry transient statuses once, then fall
+  // through to discovery when the configured name no longer exists.
+  const attempt = async (model: string): Promise<string | null> => {
+    for (let tries = 1; tries <= 2; tries++) {
       const res = await fetch(
         `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
         { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: opts.signal },
@@ -202,18 +197,61 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
           : '';
         if (content.trim()) return content;
         lastError = new AIProviderError(provider, 502, 'empty response');
-        break;
+        return null;
       }
 
       const status = res.status;
       lastError = new AIProviderError(provider, status, await readError(res));
-      if (status === 404) break; // model retired/unknown -> next candidate
+      if (status === 404) {
+        modelMissing = true;
+        return null;
+      }
       if (status !== 429 && status < 500) throw lastError;
-      if (attempt === 2) break;
+      if (tries === 2) return null;
       await new Promise((resolve) => setTimeout(resolve, 700));
     }
+    return null;
+  };
+
+  const configured = Array.from(new Set([provider.model, ...envModels].filter(Boolean)));
+  for (const model of configured) {
+    const reply = await attempt(model);
+    if (reply) return reply;
   }
+
+  if (modelMissing) {
+    for (const model of (await discoverGeminiModels(provider)).slice(0, 3)) {
+      if (configured.includes(model)) continue;
+      const reply = await attempt(model);
+      if (reply) return reply;
+    }
+  }
+
   throw lastError ?? new AIProviderError(provider, 502, 'no model available');
+}
+
+let geminiModelCache: string[] | null = null;
+
+/** Ask Gemini which models this key may use, best flash models first. */
+async function discoverGeminiModels(provider: ResolvedChat): Promise<string[]> {
+  if (geminiModelCache) return geminiModelCache;
+  try {
+    const res = await fetch(`${provider.baseUrl}/models?key=${encodeURIComponent(provider.apiKey)}`);
+    if (!res.ok) return [];
+    const data: any = await res.json();
+    const rank = (name: string) => {
+      const version = Number((name.match(/(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0);
+      return (/flash/i.test(name) ? 100 : 0) + version + (/lite/i.test(name) ? -5 : 0);
+    };
+    geminiModelCache = (data?.models ?? [])
+      .filter((m: any) => (m?.supportedGenerationMethods ?? []).includes('generateContent'))
+      .map((m: any) => String(m?.name ?? '').replace(/^models\//, ''))
+      .filter(Boolean)
+      .sort((a: string, b: string) => rank(b) - rank(a));
+    return geminiModelCache;
+  } catch {
+    return [];
+  }
 }
 
 type CallOpts = { json?: boolean; temperature?: number; maxTokens?: number; signal?: AbortSignal };
