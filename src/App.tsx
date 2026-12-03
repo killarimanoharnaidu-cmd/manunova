@@ -52,15 +52,7 @@ export default function App() {
       <Route path="/forgot" element={session ? <Navigate to="/app" replace /> : <AuthPage mode="forgot" />} />
       <Route
         path="/onboarding"
-        element={
-          !session ? (
-            <Navigate to="/login" replace state={{ from: '/onboarding' }} />
-          ) : session.profile?.onboardingComplete ? (
-            <Navigate to="/app" replace />
-          ) : (
-            <Onboarding />
-          )
-        }
+        element={session?.profile?.onboardingComplete ? <Navigate to="/app" replace /> : <Onboarding />}
       />
       <Route
         path="/app"
