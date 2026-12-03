@@ -110,7 +110,11 @@ export default function Settings() {
         <p className="font-display text-sm font-bold">Integrations</p>
         <div className="mt-2 space-y-1.5">
           {[
-            { label: 'AI tutor provider', ok: integrations?.ai, vars: 'AI_API_KEY, AI_BASE_URL, AI_MODEL' },
+            {
+              label: 'AI tutor provider',
+              ok: integrations?.ai,
+              vars: 'any of OPENAI_API_KEY, GEMINI_API_KEY, ANTHROPIC_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, or AI_API_KEY + AI_BASE_URL',
+            },
             { label: 'Google sign-in', ok: integrations?.google, vars: 'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET' },
             { label: 'Payments', ok: integrations?.payments, vars: 'STRIPE_SECRET_KEY, STRIPE_PRICE_ID' },
           ].map((row) => (
