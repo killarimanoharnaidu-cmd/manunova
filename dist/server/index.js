@@ -2192,20 +2192,33 @@ async function callGemini(provider, messages, opts) {
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
   const envModels = String(process.env.GEMINI_FALLBACK_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean);
-  const body = JSON.stringify({
-    ...system ? { systemInstruction: { parts: [{ text: system }] } } : {},
-    contents: contents.length ? contents : [{ role: "user", parts: [{ text: "Hello" }] }],
-    generationConfig: {
-      temperature: opts.temperature ?? 0.6,
-      maxOutputTokens: opts.maxTokens ?? 900,
-      ...opts.json && provider.jsonMode ? { responseMimeType: "application/json" } : {}
-    }
-  });
+  const baseContents = contents.length ? contents : [{ role: "user", parts: [{ text: "Hello" }] }];
+  const buildBody = (useSystemInstruction, json) => {
+    const bodyContents = !useSystemInstruction && system ? baseContents.map(
+      (c, i) => i === 0 ? { role: c.role, parts: [{ text: `${system}
+
+${c.parts?.[0]?.text ?? ""}` }] } : c
+    ) : baseContents;
+    return JSON.stringify({
+      ...useSystemInstruction && system ? { systemInstruction: { parts: [{ text: system }] } } : {},
+      contents: bodyContents,
+      generationConfig: {
+        temperature: opts.temperature ?? 0.6,
+        maxOutputTokens: opts.maxTokens ?? 900,
+        ...json && provider.jsonMode ? { responseMimeType: "application/json" } : {}
+      }
+    });
+  };
   let lastError;
-  const attempt = async (model) => {
+  const attempt = async (model, useSystemInstruction = true, json = true) => {
     const res = await fetch(
       `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
-      { method: "POST", headers: { "content-type": "application/json" }, body, signal: opts.signal }
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: buildBody(useSystemInstruction, json),
+        signal: opts.signal
+      }
     );
     if (res.ok) {
       const data = await res.json();
@@ -2215,7 +2228,17 @@ async function callGemini(provider, messages, opts) {
       return null;
     }
     const status = res.status;
-    lastError = new AIProviderError(provider, status, await readError(res));
+    const detail = await readError(res);
+    lastError = new AIProviderError(provider, status, detail);
+    if (status === 400) {
+      if (useSystemInstruction && system && /instruction/i.test(detail)) {
+        return attempt(model, false, json);
+      }
+      if (json && provider.jsonMode && /(response_?mime|json)/i.test(detail)) {
+        return attempt(model, useSystemInstruction, false);
+      }
+      return null;
+    }
     if (status === 404 || status === 429 || status >= 500) return null;
     throw lastError;
   };
