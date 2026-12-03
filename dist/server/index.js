@@ -2202,43 +2202,35 @@ async function callGemini(provider, messages, opts) {
     }
   });
   let lastError;
-  let modelMissing = false;
   const attempt = async (model) => {
-    for (let tries = 1; tries <= 2; tries++) {
-      const res = await fetch(
-        `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
-        { method: "POST", headers: { "content-type": "application/json" }, body, signal: opts.signal }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const content = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts.map((p) => p?.text ?? "").join("") : "";
-        if (content.trim()) return content;
-        lastError = new AIProviderError(provider, 502, "empty response");
-        return null;
-      }
-      const status = res.status;
-      lastError = new AIProviderError(provider, status, await readError(res));
-      if (status === 404) {
-        modelMissing = true;
-        return null;
-      }
-      if (status !== 429 && status < 500) throw lastError;
-      if (tries === 2) return null;
-      await new Promise((resolve) => setTimeout(resolve, 700));
+    const res = await fetch(
+      `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
+      { method: "POST", headers: { "content-type": "application/json" }, body, signal: opts.signal }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const content = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts.map((p) => p?.text ?? "").join("") : "";
+      if (content.trim()) return content;
+      lastError = new AIProviderError(provider, 502, "empty response");
+      return null;
     }
-    return null;
+    const status = res.status;
+    lastError = new AIProviderError(provider, status, await readError(res));
+    if (status === 404 || status === 429 || status >= 500) return null;
+    throw lastError;
   };
-  const configured = Array.from(new Set([provider.model, ...envModels].filter(Boolean)));
-  for (const model of configured) {
+  const tried = /* @__PURE__ */ new Set();
+  for (const model of [provider.model, ...envModels].filter(Boolean)) {
+    if (tried.has(model)) continue;
+    tried.add(model);
     const reply = await attempt(model);
     if (reply) return reply;
   }
-  if (modelMissing) {
-    for (const model of (await discoverGeminiModels(provider)).slice(0, 3)) {
-      if (configured.includes(model)) continue;
-      const reply = await attempt(model);
-      if (reply) return reply;
-    }
+  for (const model of (await discoverGeminiModels(provider)).slice(0, 5)) {
+    if (tried.has(model)) continue;
+    tried.add(model);
+    const reply = await attempt(model);
+    if (reply) return reply;
   }
   throw lastError ?? new AIProviderError(provider, 502, "no model available");
 }
