@@ -48,7 +48,9 @@ var CHAT_SPECS = [
     kind: "gemini",
     keys: ["GEMINI_API_KEY", "GOOGLE_AI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    model: "gemini-3.8-flash",
+    // The "-latest" alias always points at Google's current flash model, so it
+    // survives the model retirements that broke earlier fixed names.
+    model: "gemini-flash-latest",
     modelEnv: "GEMINI_MODEL",
     jsonMode: true,
     signupUrl: "https://aistudio.google.com/app/apikey"
@@ -59,7 +61,9 @@ var CHAT_SPECS = [
     kind: "openai",
     keys: ["GROQ_API_KEY"],
     baseUrl: "https://api.groq.com/openai/v1",
-    model: "llama-3.3-70b-versatile",
+    // Groq retires model ids (llama-3.3-70b-versatile now returns 404), so this
+    // points at a model the current catalog serves; override with GROQ_MODEL.
+    model: "openai/gpt-oss-120b",
     modelEnv: "GROQ_MODEL",
     jsonMode: true,
     signupUrl: "https://console.groq.com/keys",
@@ -2211,15 +2215,27 @@ ${c.parts?.[0]?.text ?? ""}` }] } : c
   };
   let lastError;
   const attempt = async (model, useSystemInstruction = true, json = true) => {
-    const res = await fetch(
-      `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: buildBody(useSystemInstruction, json),
-        signal: opts.signal
-      }
-    );
+    const attemptTimeout = withTimeout(7e3);
+    const anySignal = AbortSignal.any;
+    const signal = opts.signal ? anySignal ? anySignal([opts.signal, attemptTimeout.signal]) : opts.signal : attemptTimeout.signal;
+    let res;
+    try {
+      res = await fetch(
+        `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: buildBody(useSystemInstruction, json),
+          signal
+        }
+      );
+    } catch (error) {
+      attemptTimeout.done();
+      if (opts.signal?.aborted) throw error;
+      lastError = new AIProviderError(provider, 503, `no response within 7s (${model})`);
+      return null;
+    }
+    attemptTimeout.done();
     if (res.ok) {
       const data = await res.json();
       const content = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts.map((p) => p?.text ?? "").join("") : "";
@@ -2230,6 +2246,15 @@ ${c.parts?.[0]?.text ?? ""}` }] } : c
     const status = res.status;
     const detail = await readError(res);
     lastError = new AIProviderError(provider, status, detail);
+    if (status === 429) {
+      const wait = (detail.match(/retry in ([0-9hms.]+)/i) ?? [])[1];
+      const daily = /quota|billing|per day|RESOURCE_EXHAUSTED|free_tier/i.test(detail);
+      throw new AIProviderError(
+        provider,
+        429,
+        daily ? `daily free-tier limit reached${wait ? ` (resets in ${wait})` : ""} \u2014 enable billing in Google AI Studio, use a key from another project, or add a second provider key such as OPENROUTER_API_KEY` : "rate limit reached \u2014 please try again in a moment"
+      );
+    }
     if (status === 400) {
       if (useSystemInstruction && system && /instruction/i.test(detail)) {
         return attempt(model, false, json);
@@ -2239,21 +2264,31 @@ ${c.parts?.[0]?.text ?? ""}` }] } : c
       }
       return null;
     }
-    if (status === 404 || status === 429 || status >= 500) return null;
+    if (status === 404 || status >= 500) return null;
     throw lastError;
   };
+  const deadline = Date.now() + 15e3;
   const tried = /* @__PURE__ */ new Set();
-  for (const model of [provider.model, ...envModels].filter(Boolean)) {
-    if (tried.has(model)) continue;
+  for (const model of [provider.model, ...envModels].filter(Boolean).slice(0, 2)) {
+    if (tried.has(model) || Date.now() > deadline) break;
     tried.add(model);
     const reply = await attempt(model);
     if (reply) return reply;
   }
-  for (const model of (await discoverGeminiModels(provider)).slice(0, 5)) {
-    if (tried.has(model)) continue;
-    tried.add(model);
-    const reply = await attempt(model);
-    if (reply) return reply;
+  if (Date.now() < deadline) {
+    for (const model of (await discoverGeminiModels(provider)).slice(0, 4)) {
+      if (tried.has(model) || Date.now() > deadline) break;
+      tried.add(model);
+      const reply = await attempt(model);
+      if (reply) return reply;
+    }
+  }
+  if (lastError && (lastError.upstreamStatus === 503 || lastError.upstreamStatus === 429)) {
+    throw new AIProviderError(
+      provider,
+      503,
+      "every available model is at capacity right now \u2014 please try again in a minute"
+    );
   }
   throw lastError ?? new AIProviderError(provider, 502, "no model available");
 }
@@ -2283,6 +2318,7 @@ async function request(messages, opts = {}) {
   const providers = resolveChatProviders();
   if (!providers.length) throw new AIConfigError();
   const failures = [];
+  let lastProviderError;
   for (const provider of providers) {
     const timeout = withTimeout(6e4);
     try {
@@ -2292,12 +2328,19 @@ async function request(messages, opts = {}) {
       }
       return text;
     } catch (error) {
+      if (error instanceof AIProviderError) lastProviderError = error;
       const detail = error instanceof Error ? error.message : "unknown error";
       failures.push(`${provider.label}: ${detail}`);
       console.warn(`ai: ${provider.label} failed \u2014 ${detail}`);
     } finally {
       timeout.done();
     }
+  }
+  if (lastProviderError && lastProviderError.upstreamStatus === 429) {
+    const quota = new Error(lastProviderError.message);
+    quota.status = 429;
+    quota.code = "ai_quota_exceeded";
+    throw quota;
   }
   const err = new Error(`Every configured AI provider failed. ${failures.join(" | ")}`);
   err.status = 502;
