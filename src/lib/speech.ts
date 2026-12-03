@@ -1,4 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { tokenStore } from './api';
+
+/**
+ * Server voice is used when a speech provider key is configured; otherwise the
+ * browser engine speaks. The probe is cached so it costs one request per session.
+ */
+let serverVoiceProbe: Promise<boolean> | null = null;
+function serverVoiceAvailable(): Promise<boolean> {
+  if (serverVoiceProbe) return serverVoiceProbe;
+  const token = tokenStore.get();
+  if (!token) return Promise.resolve(false);
+  serverVoiceProbe = fetch('/api/ai/providers', { headers: { authorization: `Bearer ${token}` } })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data: any) => Boolean(data?.speech?.synthesisMode === 'server'))
+    .catch(() => false);
+  return serverVoiceProbe;
+}
 
 /**
  * Speech-to-text via the browser SpeechRecognition API (Chrome/Edge/Android Chrome).
@@ -114,10 +131,14 @@ export function useSpeech() {
     };
   }, []);
 
-  const speak = useCallback(
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const browserSpeak = useCallback(
     (text: string, opts: { rate?: number; lang?: string; accent?: 'American' | 'British' } = {}) => {
-      if (!('speechSynthesis' in window) || !text.trim()) return;
-      window.speechSynthesis.cancel();
+      if (!('speechSynthesis' in window) || !text.trim()) {
+        setSpeaking(false);
+        return;
+      }
       const utterance = new SpeechSynthesisUtterance(text);
       const lang = opts.lang ?? (opts.accent === 'British' ? 'en-GB' : 'en-US');
       utterance.lang = lang;
@@ -137,7 +158,56 @@ export function useSpeech() {
     [],
   );
 
+  const speak = useCallback(
+    (text: string, opts: { rate?: number; lang?: string; accent?: 'American' | 'British' } = {}) => {
+      const clean = text.trim();
+      if (!clean) return;
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      setSpeaking(true);
+
+      void (async () => {
+        if (await serverVoiceAvailable()) {
+          const token = tokenStore.get();
+          try {
+            const res = await fetch('/api/ai/speak', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+              body: JSON.stringify({ text: clean, speed: Math.min(1.5, Math.max(0.5, opts.rate ?? 1)) }),
+            });
+            if (res.ok) {
+              const data: any = await res.json();
+              const binary = atob(data.audio);
+              const bytes = new Uint8Array(binary.length);
+              for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+              const url = URL.createObjectURL(new Blob([bytes], { type: data.mime || 'audio/mpeg' }));
+              const audio = new Audio(url);
+              audioRef.current = audio;
+              audio.onended = () => {
+                setSpeaking(false);
+                URL.revokeObjectURL(url);
+              };
+              audio.onerror = () => {
+                URL.revokeObjectURL(url);
+                browserSpeak(clean, opts);
+              };
+              await audio.play();
+              return;
+            }
+          } catch {
+            /* fall back to the browser voice below */
+          }
+        }
+        browserSpeak(clean, opts);
+      })();
+    },
+    [browserSpeak],
+  );
+
   const cancel = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     setSpeaking(false);
   }, []);
