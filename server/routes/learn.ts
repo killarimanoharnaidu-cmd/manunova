@@ -397,12 +397,10 @@ learnRouter.get('/progress', async (req, res) => {
     'SELECT date, minutes, xp FROM learning_progress WHERE user_id = ? AND date >= ? ORDER BY date ASC',
     [userId, new Date(Date.now() - (days - 1) * 86_400_000).toISOString().slice(0, 10)],
   );
-  const grammarAvg = await db.get<{ avg: number }>(
-    'SELECT AVG(CAST(JSON_EXTRACT(feedback, \'$.score\') AS REAL)) AS avg FROM speaking_sessions WHERE user_id = ?',
-    [userId],
-  ).catch(() => undefined);
-
   const speaking = await db.all<any>('SELECT score, created_at, scenario_title FROM speaking_sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 10', [userId]);
+  const grammarAvg = {
+    avg: speaking.length ? speaking.reduce((sum, row) => sum + Number(row.score || 0), 0) / speaking.length : 0,
+  };
   const quizzes = await db.all<any>('SELECT quiz_title, score, total, created_at FROM quiz_results WHERE user_id = ? ORDER BY created_at DESC LIMIT 10', [userId]);
   const achievements = await db.all<any>('SELECT code, title, description, icon, unlocked_at FROM achievements WHERE user_id = ? ORDER BY unlocked_at DESC', [userId]);
 
