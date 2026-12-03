@@ -74,7 +74,7 @@ export type DashboardData = {
   };
   nextLesson: { id: string; title: string; summary: string; level: string; xp: number; minutes: number; course_title: string | null } | null;
   dailyVocab: { id: string; word: string; meaning: string; translations: Record<string, string>; pronunciation: string; example: string; level: string }[];
-  dailyChallenge: { slug: string; title: string; prompt: string; level: string; focus: string[] };
+  dailyChallenge: { id: string; title: string; prompt: string; level: string; tips: string[] };
   announcements: { id: string; title: string; body: string; created_at: string }[];
   week: { date: string; minutes: number; xp: number }[];
   level: string;

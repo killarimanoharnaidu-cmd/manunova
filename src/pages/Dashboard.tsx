@@ -186,7 +186,7 @@ export default function Dashboard() {
             <Card className="bg-gradient-to-br from-mint-500/10 to-brand-500/10">
               <div className="flex items-center gap-2">
                 <Badge tone="mint">{data.dailyChallenge.level}</Badge>
-                <span className="text-[11px] font-semibold text-slate-400">{data.dailyChallenge.focus.join(' · ')}</span>
+                <span className="text-[11px] font-semibold text-slate-400">{(data.dailyChallenge.tips ?? []).join(' · ')}</span>
               </div>
               <p className="mt-2 font-display text-base font-bold">{data.dailyChallenge.title}</p>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{data.dailyChallenge.prompt}</p>
