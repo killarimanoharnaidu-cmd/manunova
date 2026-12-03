@@ -59,7 +59,7 @@ export default function Speaking() {
     setSetupIssue(false);
     try {
       const result = await api<SpeakingFeedback>('/ai/speaking', {
-        body: { transcript, prompt, scenarioId: active?.slug ?? '', durationSeconds: seconds },
+        body: { transcript, prompt, scenarioId: active?.id ?? '', durationSeconds: seconds },
       });
       setFeedback(result);
       result.unlocked?.forEach((badge) => toast.success(`Achievement unlocked: ${badge}`));
@@ -83,18 +83,18 @@ export default function Speaking() {
       <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
         {scenarios.map((scenario) => (
           <button
-            key={scenario.slug}
+            key={scenario.id}
             onClick={() => {
               setActive(scenario);
               reset();
             }}
             className={`w-40 shrink-0 rounded-2xl border p-3 text-left transition ${
-              active?.slug === scenario.slug
+              active?.id === scenario.id
                 ? 'border-brand-500 bg-brand-500/10'
                 : 'border-slate-200/80 bg-white/70 dark:border-white/10 dark:bg-white/5'
             }`}
           >
-            <span className="text-lg">{scenario.slug === 'interview' ? '💼' : scenario.slug === 'restaurant' ? '🍽️' : scenario.slug === 'shopping' ? '🛍️' : scenario.slug === 'travel' ? '✈️' : scenario.slug === 'college' ? '🎓' : scenario.slug === 'workplace' ? '🏢' : scenario.slug === 'public-speaking' ? '🎤' : scenario.slug === 'introduce-yourself' ? '🙋' : scenario.slug === 'daily-routine' ? '🌅' : '👋'}</span>
+            <span className="text-lg">{scenario.icon ?? '🎤'}</span>
             <span className="mt-1 block text-xs font-bold leading-tight">{scenario.title}</span>
             <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">{scenario.level}</span>
           </button>
@@ -107,11 +107,8 @@ export default function Speaking() {
         <Card>
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="brand">{active.level}</Badge>
-            {active.focus.map((f) => (
-              <Badge key={f}>{f}</Badge>
-            ))}
+            <Badge>{active.icon ?? '🎤'} {active.title}</Badge>
           </div>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{active.description}</p>
           <div className="mt-3 rounded-2xl bg-slate-50 p-3 dark:bg-white/5">
             <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Your prompt</p>
             <p className="mt-1 font-display text-sm font-bold leading-relaxed">{active.prompt}</p>
@@ -124,9 +121,9 @@ export default function Speaking() {
               </Button>
             </div>
           </div>
-          {active.tips.length > 0 && (
+          {(active.tips?.length ?? 0) > 0 && (
             <ul className="mt-2 space-y-1">
-              {active.tips.map((tip) => (
+              {active.tips?.map((tip) => (
                 <li key={tip} className="text-[11px] text-slate-500 dark:text-slate-400">💡 {tip}</li>
               ))}
             </ul>
