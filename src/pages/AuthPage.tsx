@@ -37,8 +37,9 @@ export default function AuthPage({ mode }: { mode: Mode }) {
         const session = await signup({ email: email.trim(), password, name: name.trim() || undefined });
         navigate(session.profile?.onboardingComplete ? '/app' : '/onboarding', { replace: true });
       } else {
-        const result = await api.post<{ ok: boolean; resetToken?: string; message: string }>('/api/auth/forgot-password', {
-          email: email.trim(),
+        const result = await api<{ ok: boolean; resetToken?: string; message: string }>('/auth/forgot-password', {
+          method: 'POST',
+          body: { email: email.trim() },
         });
         setInfo(result.message);
         if (result.resetToken) setResetToken(result.resetToken);
@@ -56,7 +57,7 @@ export default function AuthPage({ mode }: { mode: Mode }) {
     setInfo(null);
     setBusy(true);
     try {
-      await api.post('/api/auth/reset-password', { token: resetToken.trim(), password: newPassword });
+      await api('/auth/reset-password', { method: 'POST', body: { token: resetToken.trim(), password: newPassword } });
       setInfo('Password updated. You can sign in now.');
       setResetToken('');
       setNewPassword('');

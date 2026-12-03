@@ -91,7 +91,7 @@ export default function Listening() {
             <h2 className="mt-2 font-display text-base font-extrabold">{active.title}</h2>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button
-                onClick={() => (speaking ? cancel() : speak(active.transcript, { rate, accent: active.accent }))}
+                onClick={() => (speaking ? cancel() : speak(active.transcript, { rate, accent: active.accent as 'American' | 'British' }))}
                 variant={speaking ? 'secondary' : 'primary'}
                 disabled={!supported}
               >

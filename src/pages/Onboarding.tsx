@@ -68,12 +68,15 @@ export default function Onboarding() {
       if (!session) {
         await signup({ email: email.trim(), password, name: name.trim() || undefined });
       }
-      const response = await api.post<Record<string, unknown>>('/api/auth/onboarding', {
-        nativeLanguage,
-        englishLevel,
-        goal,
-        dailyMinutes,
-        name: name.trim() || undefined,
+      const response = await api<Record<string, unknown>>('/auth/onboarding', {
+        method: 'POST',
+        body: {
+          nativeLanguage,
+          englishLevel,
+          goal,
+          dailyMinutes,
+          name: name.trim() || undefined,
+        },
       });
       applySession(response as any);
       await refresh();

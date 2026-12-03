@@ -61,7 +61,17 @@ export function Badge({ children, tone = 'brand' }: { children: ReactNode; tone?
   return <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${tones[tone]}`}>{children}</span>;
 }
 
-export function ProgressBar({ value, tone = 'brand', label }: { value: number; tone?: 'brand' | 'mint' | 'amber'; label?: string }) {
+export function ProgressBar({
+  value,
+  tone = 'brand',
+  label,
+  className = '',
+}: {
+  value: number;
+  tone?: 'brand' | 'mint' | 'amber';
+  label?: string;
+  className?: string;
+}) {
   const pct = Math.max(0, Math.min(100, Math.round(value)));
   const tones: Record<string, string> = {
     brand: 'from-brand-500 to-violet-500',
@@ -69,7 +79,7 @@ export function ProgressBar({ value, tone = 'brand', label }: { value: number; t
     amber: 'from-amber-400 to-orange-400',
   };
   return (
-    <div>
+    <div className={className}>
       {label && (
         <div className="mb-1 flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
           <span>{label}</span>
