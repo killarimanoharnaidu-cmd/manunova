@@ -330,7 +330,7 @@ aiRouter.post('/speaking', async (req, res) => {
     );
   }
 
-  const scenario = scenarios.find((s) => s.slug === scenarioId);
+  const scenario = scenarios.find((s) => s.id === scenarioId);
   const profile = await getProfile(userId);
   const native = LANGUAGE_NAMES[profile?.native_language ?? 'English'] ?? 'English';
 
@@ -377,7 +377,7 @@ aiRouter.post('/speaking', async (req, res) => {
     [
       sessionId,
       userId,
-      scenario?.slug ?? null,
+      scenario?.id ?? null,
       scenario?.title ?? 'Free speaking',
       prompt || scenario?.prompt || '',
       transcript,
@@ -394,7 +394,7 @@ aiRouter.post('/speaking', async (req, res) => {
     xp: Math.max(6, Math.round(score / 10)),
     meta: { scenario: scenario?.title ?? 'Free speaking', score },
   });
-  await recordUsage(userId, 'ai_speaking', scenario?.slug ?? 'free');
+  await recordUsage(userId, 'ai_speaking', scenario?.id ?? 'free');
   const unlocked = await checkAchievements(userId);
 
   res.json({
