@@ -242,6 +242,20 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
     const detail = await readError(res);
     lastError = new AIProviderError(provider, status, detail);
 
+    if (status === 429) {
+      // The free tier is a per-project daily quota, so fanning out across more
+      // models only burns the remaining allowance. Stop and explain instead.
+      const wait = (detail.match(/retry in ([0-9hms.]+)/i) ?? [])[1];
+      const daily = /per day|RESOURCE_EXHAUSTED|free_tier/i.test(detail);
+      throw new AIProviderError(
+        provider,
+        429,
+        daily
+          ? `daily free-tier limit reached${wait ? ` (resets in ${wait})` : ''} — enable billing in Google AI Studio, use a key from another project, or add a second provider key such as OPENROUTER_API_KEY`
+          : 'rate limit reached — please try again in a moment',
+      );
+    }
+
     if (status === 400) {
       // This model may refuse a system prompt or a JSON response mode.
       if (useSystemInstruction && system && /instruction/i.test(detail)) {
@@ -252,8 +266,8 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
       }
       return null;
     }
-    // 404 = retired model, 429/5xx = overloaded: another model may work.
-    if (status === 404 || status === 429 || status >= 500) return null;
+    // 404 = retired model, 5xx = overloaded: another model may work.
+    if (status === 404 || status >= 500) return null;
     throw lastError;
   };
 
