@@ -32,7 +32,7 @@ const goals = [
 const times = [5, 10, 15, 30];
 
 export default function Onboarding() {
-  const { session, signup, setSessionFromResponse, refresh } = useAuth();
+  const { session, signup, applySession, refresh } = useAuth();
   const navigate = useNavigate();
   const { resolved, toggle } = useTheme();
 
@@ -75,7 +75,7 @@ export default function Onboarding() {
         dailyMinutes,
         name: name.trim() || undefined,
       });
-      setSessionFromResponse(response);
+      applySession(response as any);
       await refresh();
       navigate('/app', { replace: true });
     } catch (err) {
