@@ -2191,28 +2191,46 @@ async function callAnthropic(provider, messages, opts) {
 async function callGemini(provider, messages, opts) {
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
-  const res = await fetch(
-    `${provider.baseUrl}/models/${encodeURIComponent(provider.model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        ...system ? { systemInstruction: { parts: [{ text: system }] } } : {},
-        contents: contents.length ? contents : [{ role: "user", parts: [{ text: "Hello" }] }],
-        generationConfig: {
-          temperature: opts.temperature ?? 0.6,
-          maxOutputTokens: opts.maxTokens ?? 900,
-          ...opts.json && provider.jsonMode ? { responseMimeType: "application/json" } : {}
-        }
-      }),
-      signal: opts.signal
-    }
+  const models = Array.from(
+    new Set(
+      [
+        provider.model,
+        ...String(process.env.GEMINI_FALLBACK_MODELS ?? "gemini-flash-latest,gemini-2.5-flash").split(",").map((m) => m.trim()).filter(Boolean)
+      ].filter(Boolean)
+    )
   );
-  if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
-  const data = await res.json();
-  const content = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts.map((p) => p?.text ?? "").join("") : "";
-  if (!content.trim()) throw new AIProviderError(provider, 502, "empty response");
-  return content;
+  const body = JSON.stringify({
+    ...system ? { systemInstruction: { parts: [{ text: system }] } } : {},
+    contents: contents.length ? contents : [{ role: "user", parts: [{ text: "Hello" }] }],
+    generationConfig: {
+      temperature: opts.temperature ?? 0.6,
+      maxOutputTokens: opts.maxTokens ?? 900,
+      ...opts.json && provider.jsonMode ? { responseMimeType: "application/json" } : {}
+    }
+  });
+  let lastError;
+  for (const model of models) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const res = await fetch(
+        `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
+        { method: "POST", headers: { "content-type": "application/json" }, body, signal: opts.signal }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const content = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts.map((p) => p?.text ?? "").join("") : "";
+        if (content.trim()) return content;
+        lastError = new AIProviderError(provider, 502, "empty response");
+        break;
+      }
+      const status = res.status;
+      lastError = new AIProviderError(provider, status, await readError(res));
+      if (status === 404) break;
+      if (status !== 429 && status < 500) throw lastError;
+      if (attempt === 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+  }
+  throw lastError ?? new AIProviderError(provider, 502, "no model available");
 }
 async function callProvider(provider, messages, opts) {
   if (provider.kind === "anthropic") return callAnthropic(provider, messages, opts);
