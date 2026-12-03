@@ -248,7 +248,7 @@ async function discoverGeminiModels(provider: ResolvedChat): Promise<string[]> {
       .map((m: any) => String(m?.name ?? '').replace(/^models\//, ''))
       .filter(Boolean)
       .sort((a: string, b: string) => rank(b) - rank(a));
-    return geminiModelCache;
+    return geminiModelCache ?? [];
   } catch {
     return [];
   }
