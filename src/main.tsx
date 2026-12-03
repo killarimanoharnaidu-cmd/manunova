@@ -7,6 +7,15 @@ import { AuthProvider } from './lib/auth';
 import { ToastProvider } from './components/Toast';
 import './index.css';
 
+const bootEl = document.getElementById('boot');
+if (bootEl) {
+  // Remove the pre-render splash as soon as React paints its first frame.
+  requestAnimationFrame(() => {
+    bootEl.classList.add('hide');
+    window.setTimeout(() => bootEl.remove(), 320);
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <BrowserRouter>
