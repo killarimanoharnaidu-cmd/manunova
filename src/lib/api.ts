@@ -77,7 +77,11 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
 
   if (!response.ok) {
     const info: ApiErrorInfo = data ?? { error: 'request_failed', message: `Request failed (${response.status}).` };
-    if (response.status === 401 && token) tokenStore.clear();
+    // Only a genuine session rejection signs the user out. An AI/provider or
+    // validation 401 must never clear a perfectly valid login.
+    if (response.status === 401 && token && (info.error === 'unauthorized' || info.error === 'session_invalid')) {
+      tokenStore.clear();
+    }
     throw new ApiError(
       response.status,
       info.error ?? 'request_failed',

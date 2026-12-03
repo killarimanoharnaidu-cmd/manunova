@@ -139,13 +139,16 @@ export type Word = {
 };
 
 export type Scenario = {
-  slug: string;
+  id: string;
   title: string;
+  icon?: string;
   level: string;
-  description: string;
   prompt: string;
-  focus: string[];
-  tips: string[];
+  tips?: string[];
+  /** Older payloads used these names; kept optional so they never crash a render. */
+  slug?: string;
+  description?: string;
+  focus?: string[];
 };
 
 export type ReadingPassage = {
