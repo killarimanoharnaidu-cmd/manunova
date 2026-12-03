@@ -468,3 +468,63 @@ learnRouter.get('/translation-history', async (req, res) => {
     })),
   });
 });
+
+/* ---------------------------------------------------------------- billing */
+
+const PLANS = [
+  { id: 'free', name: 'Free', price: 0, priceLabel: '₹0', features: ['Basic lessons', 'Daily vocabulary', 'Limited AI chat', 'Basic speaking drills'] },
+  {
+    id: 'premium',
+    name: 'Premium',
+    price: 299,
+    priceLabel: '₹299 / month',
+    features: ['Unlimited AI conversations', 'Extended voice practice', 'Advanced feedback', 'Complete courses', 'Detailed progress reports'],
+  },
+  {
+    id: 'pro',
+    name: 'Pro',
+    price: 599,
+    priceLabel: '₹599 / month',
+    features: ['Everything in Premium', 'Interview coach intensives', 'Priority AI responses', 'Unlimited pronunciation analysis'],
+  },
+];
+
+learnRouter.get('/subscription', async (req, res) => {
+  const rows = await db.all<any>('SELECT plan, status, provider, started_at, expires_at FROM subscriptions WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', [
+    req.user!.id,
+  ]);
+  const current = rows[0];
+  res.json({
+    plans: PLANS,
+    current: current ? { plan: current.plan, status: current.status, provider: current.provider, expiresAt: current.expires_at } : { plan: 'free', status: 'active' },
+    premium: await isPremium(req.user!.id),
+    paymentsConfigured: Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_ID),
+  });
+});
+
+learnRouter.post('/subscription', async (req, res) => {
+  const plan = String(req.body?.plan ?? '').trim();
+  if (!PLANS.some((p) => p.id === plan)) {
+    return res.status(400).json({ error: 'invalid_request', message: 'Unknown plan.' });
+  }
+  if (plan === 'free') {
+    await db.run('UPDATE subscriptions SET status = ? WHERE user_id = ?', ['cancelled', req.user!.id]);
+    return res.json({ ok: true, plan, status: 'active' });
+  }
+  const paymentsConfigured = Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_ID);
+  const existing = await db.get<any>('SELECT id FROM subscriptions WHERE user_id = ? AND plan = ? AND status = ?', [req.user!.id, plan, 'pending']);
+  if (!existing) {
+    await db.run(
+      'INSERT INTO subscriptions (id, user_id, plan, status, provider, started_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [uuid(), req.user!.id, plan, paymentsConfigured ? 'pending_payment' : 'pending', paymentsConfigured ? 'stripe' : 'manual', null, null, now()],
+    );
+  }
+  res.json({
+    ok: true,
+    plan,
+    status: paymentsConfigured ? 'pending_payment' : 'pending',
+    message: paymentsConfigured
+      ? 'Checkout will open once the payment session is created.'
+      : 'Request recorded. An admin must activate this plan until payment credentials are configured.',
+  });
+});
