@@ -82,7 +82,7 @@ export default function App() {
         <Route path="profile" element={<Profile />} />
         <Route path="settings" element={<Settings />} />
         <Route path="premium" element={<Premium />} />
-        <Route path="admin" element={session.user.role === 'admin' ? <Admin /> : <Navigate to="/app" replace />} />
+        <Route path="admin" element={session?.user.role === 'admin' ? <Admin /> : <Navigate to="/app" replace />} />
       </Route>
       <Route path="*" element={<Navigate to={session ? '/app' : '/'} replace />} />
     </Routes>

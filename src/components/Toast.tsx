@@ -2,7 +2,12 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 
 type ToastKind = 'success' | 'error' | 'info';
 type Toast = { id: number; kind: ToastKind; message: string };
-type ToastCtx = { push: (message: string, kind?: ToastKind) => void };
+type ToastCtx = {
+  push: (message: string, kind?: ToastKind) => void;
+  success: (message: string) => void;
+  error: (message: string) => void;
+  info: (message: string) => void;
+};
 
 const Ctx = createContext<ToastCtx | null>(null);
 
@@ -16,7 +21,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4200);
   }, []);
 
-  const value = useMemo(() => ({ push }), [push]);
+  const value = useMemo(
+    () => ({
+      push,
+      success: (message: string) => push(message, 'success'),
+      error: (message: string) => push(message, 'error'),
+      info: (message: string) => push(message, 'info'),
+    }),
+    [push],
+  );
 
   return (
     <Ctx.Provider value={value}>

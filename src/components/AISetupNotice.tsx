@@ -6,7 +6,7 @@ import { Card } from './ui';
  * Shown when the AI provider is not configured. NOVA never fabricates tutor answers,
  * so instead of fake output the app explains exactly what to configure.
  */
-export default function AISetupNotice({ error, feature = 'the AI teacher' }: { error?: ApiError | null; feature?: string }) {
+export function AISetupNotice({ error, feature = 'the AI teacher' }: { error?: ApiError | null; feature?: string }) {
   const env = error?.requiredEnvironment?.length ? error.requiredEnvironment : ['AI_API_KEY', 'AI_BASE_URL (optional)', 'AI_MODEL (optional)'];
   return (
     <Card className="border-amber-300/60 bg-amber-50/70 dark:border-amber-400/30 dark:bg-amber-400/10">

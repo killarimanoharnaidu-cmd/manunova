@@ -48,13 +48,15 @@ export function Card({ children, className = '', hover = false }: { children: Re
   return <div className={`card p-5 ${hover ? 'card-hover' : ''} ${className}`}>{children}</div>;
 }
 
-export function Badge({ children, tone = 'brand' }: { children: ReactNode; tone?: 'brand' | 'mint' | 'amber' | 'slate' | 'rose' }) {
+export function Badge({ children, tone = 'brand' }: { children: ReactNode; tone?: 'brand' | 'mint' | 'amber' | 'slate' | 'rose' | 'violet' | 'default' }) {
   const tones: Record<string, string> = {
     brand: 'bg-brand-500/12 text-brand-600 dark:text-brand-200',
     mint: 'bg-mint-500/15 text-emerald-600 dark:text-mint-400',
     amber: 'bg-amber-500/15 text-amber-600 dark:text-amber-300',
     slate: 'bg-slate-500/10 text-slate-600 dark:text-slate-300',
     rose: 'bg-rose-500/15 text-rose-600 dark:text-rose-300',
+    violet: 'bg-violet-500/15 text-violet-600 dark:text-violet-300',
+    default: 'bg-slate-500/10 text-slate-600 dark:text-slate-300',
   };
   return <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${tones[tone]}`}>{children}</span>;
 }
@@ -81,10 +83,10 @@ export function ProgressBar({ value, tone = 'brand', label }: { value: number; t
   );
 }
 
-export function ScoreRing({ score, size = 96, label }: { score: number; size?: number; label?: string }) {
+export function ScoreRing({ score, value, size = 96, label }: { score?: number; value?: number; size?: number; label?: string }) {
   const radius = size / 2 - 8;
   const circumference = 2 * Math.PI * radius;
-  const pct = Math.max(0, Math.min(100, score));
+  const pct = Math.max(0, Math.min(100, score ?? value ?? 0));
   return (
     <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
@@ -148,7 +150,19 @@ export function SectionHeading({ title, subtitle, action }: { title: string; sub
   );
 }
 
-export function Stat({ label, value, icon, tone = 'brand' }: { label: string; value: string | number; icon: string; tone?: 'brand' | 'mint' | 'amber' }) {
+export function Stat({
+  label,
+  value,
+  icon,
+  hint,
+  tone = 'brand',
+}: {
+  label: string;
+  value: string | number;
+  icon?: string;
+  hint?: string;
+  tone?: 'brand' | 'mint' | 'amber';
+}) {
   const tones: Record<string, string> = {
     brand: 'bg-brand-500/12 text-brand-600 dark:text-brand-200',
     mint: 'bg-mint-500/15 text-emerald-600 dark:text-mint-400',
@@ -156,10 +170,13 @@ export function Stat({ label, value, icon, tone = 'brand' }: { label: string; va
   };
   return (
     <div className="card flex items-center gap-3 p-4">
-      <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg ${tones[tone]}`}>{icon}</div>
+      {icon && (
+        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg ${tones[tone]}`}>{icon}</div>
+      )}
       <div className="min-w-0">
         <div className="font-display text-lg font-bold leading-tight">{value}</div>
         <div className="truncate text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</div>
+        {hint && <div className="truncate text-[10px] text-slate-400 dark:text-slate-500">{hint}</div>}
       </div>
     </div>
   );

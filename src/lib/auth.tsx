@@ -45,7 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (identifier: string, password: string) => {
     const next = await api<Session>('/auth/login', { body: { identifier, password } });
-    if (next.token) tokenStore.set((next as any).token);
+    if ((next as any).token) tokenStore.set((next as any).token);
     setSession(next);
     return next;
   }, []);
