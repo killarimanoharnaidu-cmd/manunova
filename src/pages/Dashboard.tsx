@@ -88,10 +88,10 @@ export default function Dashboard() {
           </div>
 
           <div className="mt-5 flex flex-wrap gap-2">
-            <Button variant="white" onClick={() => navigate('/app/tutor')}>
+            <Button variant="secondary" onClick={() => navigate('/app/tutor')}>
               🤖 Talk to NOVA
             </Button>
-            <Button variant="white" onClick={() => navigate('/app/speaking')}>
+            <Button variant="secondary" onClick={() => navigate('/app/speaking')}>
               🎙️ Start speaking
             </Button>
           </div>
