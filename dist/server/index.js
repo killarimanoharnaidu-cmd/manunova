@@ -2191,14 +2191,7 @@ async function callAnthropic(provider, messages, opts) {
 async function callGemini(provider, messages, opts) {
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
-  const models = Array.from(
-    new Set(
-      [
-        provider.model,
-        ...String(process.env.GEMINI_FALLBACK_MODELS ?? "gemini-flash-latest,gemini-2.5-flash").split(",").map((m) => m.trim()).filter(Boolean)
-      ].filter(Boolean)
-    )
-  );
+  const envModels = String(process.env.GEMINI_FALLBACK_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean);
   const body = JSON.stringify({
     ...system ? { systemInstruction: { parts: [{ text: system }] } } : {},
     contents: contents.length ? contents : [{ role: "user", parts: [{ text: "Hello" }] }],
@@ -2209,8 +2202,9 @@ async function callGemini(provider, messages, opts) {
     }
   });
   let lastError;
-  for (const model of models) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
+  let modelMissing = false;
+  const attempt = async (model) => {
+    for (let tries = 1; tries <= 2; tries++) {
       const res = await fetch(
         `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
         { method: "POST", headers: { "content-type": "application/json" }, body, signal: opts.signal }
@@ -2220,17 +2214,50 @@ async function callGemini(provider, messages, opts) {
         const content = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts.map((p) => p?.text ?? "").join("") : "";
         if (content.trim()) return content;
         lastError = new AIProviderError(provider, 502, "empty response");
-        break;
+        return null;
       }
       const status = res.status;
       lastError = new AIProviderError(provider, status, await readError(res));
-      if (status === 404) break;
+      if (status === 404) {
+        modelMissing = true;
+        return null;
+      }
       if (status !== 429 && status < 500) throw lastError;
-      if (attempt === 2) break;
+      if (tries === 2) return null;
       await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+    return null;
+  };
+  const configured = Array.from(new Set([provider.model, ...envModels].filter(Boolean)));
+  for (const model of configured) {
+    const reply = await attempt(model);
+    if (reply) return reply;
+  }
+  if (modelMissing) {
+    for (const model of (await discoverGeminiModels(provider)).slice(0, 3)) {
+      if (configured.includes(model)) continue;
+      const reply = await attempt(model);
+      if (reply) return reply;
     }
   }
   throw lastError ?? new AIProviderError(provider, 502, "no model available");
+}
+var geminiModelCache = null;
+async function discoverGeminiModels(provider) {
+  if (geminiModelCache) return geminiModelCache;
+  try {
+    const res = await fetch(`${provider.baseUrl}/models?key=${encodeURIComponent(provider.apiKey)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const rank = (name) => {
+      const version = Number((name.match(/(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0);
+      return (/flash/i.test(name) ? 100 : 0) + version + (/lite/i.test(name) ? -5 : 0);
+    };
+    geminiModelCache = (data?.models ?? []).filter((m) => (m?.supportedGenerationMethods ?? []).includes("generateContent")).map((m) => String(m?.name ?? "").replace(/^models\//, "")).filter(Boolean).sort((a, b) => rank(b) - rank(a));
+    return geminiModelCache ?? [];
+  } catch {
+    return [];
+  }
 }
 async function callProvider(provider, messages, opts) {
   if (provider.kind === "anthropic") return callAnthropic(provider, messages, opts);
