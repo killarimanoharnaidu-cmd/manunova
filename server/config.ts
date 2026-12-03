@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { resolveChatProviders } from './providers';
 
 const bool = (v: string | undefined) => (v ?? '').toLowerCase() === 'true' || v === '1';
 
@@ -31,5 +32,6 @@ export const config = {
   },
 };
 
-export const aiConfigured = () => Boolean(config.ai.apiKey);
+/** True when at least one supported AI provider has credentials. */
+export const aiConfigured = () => resolveChatProviders().length > 0;
 export const googleConfigured = () => Boolean(config.google.clientId && config.google.clientSecret);

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { config } from '../config';
 import { db, now, uuid } from '../db';
 import { isPremium, rateLimit, recordUsage, requireAuth, usageToday } from '../auth';
-import { aiJson, aiStatus, systemPrompt, LANGUAGE_NAMES } from '../ai';
+import { aiJson, aiStatus, systemPrompt, LANGUAGE_NAMES, transcribeAudio, synthesizeSpeech } from '../ai';
 import { addActivity, checkAchievements, getProfile, parsePrefs } from '../helpers';
 import { scenarios } from '../content';
 
@@ -14,6 +14,105 @@ type ChatReply = { reply: string; corrections?: Correction; follow_up_question?:
 
 aiRouter.get('/status', (_req, res) => {
   res.json(aiStatus());
+});
+
+const VOICE_ENV = ['OPENAI_API_KEY', 'GROQ_API_KEY', 'DEEPGRAM_API_KEY', 'ELEVENLABS_API_KEY'];
+
+/** Every supported provider, whether it is configured, and which one is active. */
+aiRouter.get('/providers', (_req, res) => {
+  const status = aiStatus();
+  res.json({
+    configured: status.configured,
+    active: status.provider,
+    model: status.model,
+    fallbacks: status.fallbacks,
+    speech: {
+      recognition: status.speechRecognition,
+      recognitionMode: status.speechRecognitionMode,
+      synthesis: status.speechSynthesis,
+      synthesisMode: status.speechSynthesisMode,
+    },
+    requiredEnvironment: status.requiredEnvironment,
+    chat: status.providers.chat,
+    voice: status.providers.speech,
+  });
+});
+
+/** Server-side speech recognition (Whisper / Deepgram / ElevenLabs Scribe). */
+aiRouter.post('/transcribe', async (req, res) => {
+  const userId = req.user!.id;
+  if (!rateLimit(`stt:${userId}`, 30, 60_000)) return tooMany(res);
+
+  const audio = typeof req.body?.audio === 'string' ? req.body.audio : '';
+  if (audio.length < 32) {
+    return res.status(400).json({ error: 'invalid_request', message: 'No audio was received. Please record again.' });
+  }
+
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(audio, 'base64');
+  } catch {
+    return res.status(400).json({ error: 'invalid_request', message: 'The audio could not be read.' });
+  }
+  if (!buffer.length) return res.status(400).json({ error: 'invalid_request', message: 'The audio was empty.' });
+  if (buffer.length > 8_000_000) {
+    return res.status(413).json({ error: 'too_large', message: 'That recording is too long. Please keep it under 60 seconds.' });
+  }
+
+  try {
+    const result = await transcribeAudio(
+      buffer,
+      typeof req.body?.mime === 'string' ? req.body.mime : 'audio/webm',
+      typeof req.body?.language === 'string' ? req.body.language : undefined,
+    );
+    if (!result) {
+      return res.status(503).json({
+        error: 'ai_not_configured',
+        message: 'Server speech recognition is not configured. NOVA will use your browser recogniser instead.',
+        requiredEnvironment: VOICE_ENV,
+        fallback: 'browser',
+      });
+    }
+    res.json({ text: result.text, provider: result.provider, model: result.model, mode: 'server' });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Speech recognition failed.';
+    res.status(502).json({ error: 'stt_failed', message, requiredEnvironment: VOICE_ENV, fallback: 'browser' });
+  }
+});
+
+/** Server-side voice synthesis (OpenAI TTS / ElevenLabs / Deepgram Aura). */
+aiRouter.post('/speak', async (req, res) => {
+  const userId = req.user!.id;
+  if (!rateLimit(`tts:${userId}`, 40, 60_000)) return tooMany(res);
+
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  if (!text) return res.status(400).json({ error: 'invalid_request', message: 'There is no text to speak.' });
+  if (text.length > 4000) return res.status(400).json({ error: 'invalid_request', message: 'Please keep the text under 4000 characters.' });
+
+  const speedRaw = Number(req.body?.speed);
+  const speed = Number.isFinite(speedRaw) ? Math.min(1.5, Math.max(0.5, speedRaw)) : 1;
+
+  try {
+    const result = await synthesizeSpeech(text, speed);
+    if (!result) {
+      return res.status(503).json({
+        error: 'ai_not_configured',
+        message: 'Server voice is not configured. NOVA will use your browser voice instead.',
+        requiredEnvironment: VOICE_ENV,
+        fallback: 'browser',
+      });
+    }
+    res.json({
+      audio: result.audio.toString('base64'),
+      mime: result.mime,
+      provider: result.provider,
+      model: result.model,
+      mode: 'server',
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Voice synthesis failed.';
+    res.status(502).json({ error: 'tts_failed', message, requiredEnvironment: VOICE_ENV, fallback: 'browser' });
+  }
 });
 
 function tooMany(res: any) {
