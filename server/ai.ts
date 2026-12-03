@@ -341,6 +341,7 @@ async function request(messages: ChatMessage[], opts: CallOpts = {}) {
   if (!providers.length) throw new AIConfigError();
 
   const failures: string[] = [];
+  let lastProviderError: AIProviderError | undefined;
   for (const provider of providers) {
     const timeout = withTimeout(60_000);
     try {
@@ -350,12 +351,23 @@ async function request(messages: ChatMessage[], opts: CallOpts = {}) {
       }
       return text;
     } catch (error) {
+      if (error instanceof AIProviderError) lastProviderError = error;
       const detail = error instanceof Error ? error.message : 'unknown error';
       failures.push(`${provider.label}: ${detail}`);
       console.warn(`ai: ${provider.label} failed — ${detail}`);
     } finally {
       timeout.done();
     }
+  }
+
+  // A quota or rate-limit answer is something the owner has to fix (billing or
+  // another key). Report it as 429 with the real reason instead of burying it
+  // in a generic 502 that the gateway replaces with a bare error page.
+  if (lastProviderError && lastProviderError.upstreamStatus === 429) {
+    const quota = new Error(lastProviderError.message) as Error & { status?: number; code?: string };
+    quota.status = 429;
+    quota.code = 'ai_quota_exceeded';
+    throw quota;
   }
 
   const err = new Error(`Every configured AI provider failed. ${failures.join(' | ')}`) as Error & { status?: number };
