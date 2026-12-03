@@ -199,15 +199,34 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
     useSystemInstruction = true,
     json = true,
   ): Promise<string | null> => {
-    const res = await fetch(
-      `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: buildBody(useSystemInstruction, json),
-        signal: opts.signal,
-      },
-    );
+    // A hung or overloaded model must not hold the request open long enough for
+    // the hosting gateway to give up with a bare 504: bound every attempt.
+    const attemptTimeout = withTimeout(7_000);
+    const anySignal = (AbortSignal as any).any as ((s: AbortSignal[]) => AbortSignal) | undefined;
+    const signal = opts.signal
+      ? anySignal
+        ? anySignal([opts.signal, attemptTimeout.signal])
+        : opts.signal
+      : attemptTimeout.signal;
+
+    let res: Response;
+    try {
+      res = await fetch(
+        `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: buildBody(useSystemInstruction, json),
+          signal,
+        },
+      );
+    } catch (error) {
+      attemptTimeout.done();
+      if (opts.signal?.aborted) throw error;
+      lastError = new AIProviderError(provider, 503, `no response within 7s (${model})`);
+      return null;
+    }
+    attemptTimeout.done();
 
     if (res.ok) {
       const data: any = await res.json();
@@ -238,22 +257,32 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
     throw lastError;
   };
 
+  const deadline = Date.now() + 15_000;
   const tried = new Set<string>();
-  for (const model of [provider.model, ...envModels].filter(Boolean)) {
-    if (tried.has(model)) continue;
+  for (const model of [provider.model, ...envModels].filter(Boolean).slice(0, 2)) {
+    if (tried.has(model) || Date.now() > deadline) break;
     tried.add(model);
     const reply = await attempt(model);
     if (reply) return reply;
   }
 
   // Configured names failed: use the models this key is actually allowed to call.
-  for (const model of (await discoverGeminiModels(provider)).slice(0, 5)) {
-    if (tried.has(model)) continue;
-    tried.add(model);
-    const reply = await attempt(model);
-    if (reply) return reply;
+  if (Date.now() < deadline) {
+    for (const model of (await discoverGeminiModels(provider)).slice(0, 4)) {
+      if (tried.has(model) || Date.now() > deadline) break;
+      tried.add(model);
+      const reply = await attempt(model);
+      if (reply) return reply;
+    }
   }
 
+  if (lastError && (lastError.upstreamStatus === 503 || lastError.upstreamStatus === 429)) {
+    throw new AIProviderError(
+      provider,
+      503,
+      'every available model is at capacity right now — please try again in a minute',
+    );
+  }
   throw lastError ?? new AIProviderError(provider, 502, 'no model available');
 }
 
