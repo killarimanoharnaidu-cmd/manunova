@@ -7,6 +7,422 @@ import express from "express";
 
 // server/config.ts
 import "dotenv/config";
+
+// server/providers.ts
+var env = (name) => (process.env[name] ?? "").trim();
+var firstEnv = (...names) => {
+  for (const name of names) {
+    const value = env(name);
+    if (value) return value;
+  }
+  return "";
+};
+var trimSlash = (value) => value.replace(/\/+$/, "");
+var CHAT_SPECS = [
+  {
+    id: "openai",
+    label: "OpenAI",
+    kind: "openai",
+    keys: ["OPENAI_API_KEY", "AI_API_KEY"],
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+    modelEnv: "OPENAI_MODEL",
+    jsonMode: true,
+    signupUrl: "https://platform.openai.com/api-keys",
+    speech: { stt: true, tts: true }
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic Claude",
+    kind: "anthropic",
+    keys: ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
+    baseUrl: "https://api.anthropic.com/v1",
+    model: "claude-3-5-haiku-latest",
+    modelEnv: "ANTHROPIC_MODEL",
+    jsonMode: false,
+    signupUrl: "https://console.anthropic.com/settings/keys"
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    kind: "gemini",
+    keys: ["GEMINI_API_KEY", "GOOGLE_AI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    model: "gemini-2.0-flash",
+    modelEnv: "GEMINI_MODEL",
+    jsonMode: true,
+    signupUrl: "https://aistudio.google.com/app/apikey"
+  },
+  {
+    id: "groq",
+    label: "Groq",
+    kind: "openai",
+    keys: ["GROQ_API_KEY"],
+    baseUrl: "https://api.groq.com/openai/v1",
+    model: "llama-3.3-70b-versatile",
+    modelEnv: "GROQ_MODEL",
+    jsonMode: true,
+    signupUrl: "https://console.groq.com/keys",
+    speech: { stt: true }
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    kind: "openai",
+    keys: ["OPENROUTER_API_KEY"],
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-4o-mini",
+    modelEnv: "OPENROUTER_MODEL",
+    jsonMode: true,
+    signupUrl: "https://openrouter.ai/keys"
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    kind: "openai",
+    keys: ["DEEPSEEK_API_KEY"],
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    modelEnv: "DEEPSEEK_MODEL",
+    jsonMode: true,
+    signupUrl: "https://platform.deepseek.com/api_keys"
+  },
+  {
+    id: "mistral",
+    label: "Mistral AI",
+    kind: "openai",
+    keys: ["MISTRAL_API_KEY"],
+    baseUrl: "https://api.mistral.ai/v1",
+    model: "mistral-small-latest",
+    modelEnv: "MISTRAL_MODEL",
+    jsonMode: true,
+    signupUrl: "https://console.mistral.ai/api-keys"
+  },
+  {
+    id: "xai",
+    label: "xAI Grok",
+    kind: "openai",
+    keys: ["XAI_API_KEY", "GROK_API_KEY"],
+    baseUrl: "https://api.x.ai/v1",
+    model: "grok-2-latest",
+    modelEnv: "XAI_MODEL",
+    jsonMode: true,
+    signupUrl: "https://console.x.ai"
+  },
+  {
+    id: "together",
+    label: "Together AI",
+    kind: "openai",
+    keys: ["TOGETHER_API_KEY"],
+    baseUrl: "https://api.together.xyz/v1",
+    model: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+    modelEnv: "TOGETHER_MODEL",
+    jsonMode: true,
+    signupUrl: "https://api.together.ai/settings/api-keys",
+    speech: { stt: true }
+  },
+  {
+    id: "fireworks",
+    label: "Fireworks AI",
+    kind: "openai",
+    keys: ["FIREWORKS_API_KEY"],
+    baseUrl: "https://api.fireworks.ai/inference/v1",
+    model: "accounts/fireworks/models/llama-v3p3-70b-instruct",
+    modelEnv: "FIREWORKS_MODEL",
+    jsonMode: true,
+    signupUrl: "https://fireworks.ai/account/api-keys"
+  },
+  {
+    id: "perplexity",
+    label: "Perplexity",
+    kind: "openai",
+    keys: ["PERPLEXITY_API_KEY"],
+    baseUrl: "https://api.perplexity.ai",
+    model: "sonar",
+    modelEnv: "PERPLEXITY_MODEL",
+    jsonMode: false,
+    signupUrl: "https://www.perplexity.ai/settings/api"
+  },
+  {
+    id: "cerebras",
+    label: "Cerebras",
+    kind: "openai",
+    keys: ["CEREBRAS_API_KEY"],
+    baseUrl: "https://api.cerebras.ai/v1",
+    model: "llama-3.3-70b",
+    modelEnv: "CEREBRAS_MODEL",
+    jsonMode: true,
+    signupUrl: "https://cloud.cerebras.ai"
+  },
+  {
+    id: "deepinfra",
+    label: "DeepInfra",
+    kind: "openai",
+    keys: ["DEEPINFRA_API_KEY"],
+    baseUrl: "https://api.deepinfra.com/v1/openai",
+    model: "meta-llama/Llama-3.3-70B-Instruct",
+    modelEnv: "DEEPINFRA_MODEL",
+    jsonMode: true,
+    signupUrl: "https://deepinfra.com/dash/api_keys",
+    speech: { stt: true }
+  },
+  {
+    id: "nebius",
+    label: "Nebius AI Studio",
+    kind: "openai",
+    keys: ["NEBIUS_API_KEY"],
+    baseUrl: "https://api.studio.nebius.com/v1",
+    model: "meta-llama/Llama-3.3-70B-Instruct",
+    modelEnv: "NEBIUS_MODEL",
+    jsonMode: true,
+    signupUrl: "https://studio.nebius.ai"
+  },
+  {
+    id: "azure",
+    label: "Azure OpenAI",
+    kind: "openai",
+    keys: ["AZURE_OPENAI_API_KEY"],
+    baseUrl: "",
+    baseUrlEnv: "AZURE_OPENAI_ENDPOINT",
+    model: "gpt-4o-mini",
+    modelEnv: "AZURE_OPENAI_DEPLOYMENT",
+    jsonMode: true,
+    signupUrl: "https://portal.azure.com"
+  },
+  {
+    id: "ollama",
+    label: "Ollama (local)",
+    kind: "openai",
+    keys: [],
+    baseUrl: "http://127.0.0.1:11434/v1",
+    baseUrlEnv: "OLLAMA_BASE_URL",
+    model: "llama3.2",
+    modelEnv: "OLLAMA_MODEL",
+    jsonMode: false,
+    signupUrl: "https://ollama.com"
+  },
+  {
+    id: "generic",
+    label: "Custom OpenAI-compatible",
+    kind: "openai",
+    keys: ["AI_API_KEY"],
+    baseUrl: "",
+    baseUrlEnv: "AI_BASE_URL",
+    model: "gpt-4o-mini",
+    modelEnv: "AI_MODEL",
+    jsonMode: true,
+    signupUrl: ""
+  }
+];
+var STT_SPECS = [
+  {
+    id: "openai",
+    label: "OpenAI Whisper",
+    kind: "openai",
+    keys: ["OPENAI_API_KEY", "AI_API_KEY"],
+    baseUrl: "https://api.openai.com/v1",
+    model: "whisper-1",
+    modelEnv: "OPENAI_STT_MODEL",
+    signupUrl: "https://platform.openai.com/api-keys"
+  },
+  {
+    id: "groq",
+    label: "Groq Whisper",
+    kind: "openai",
+    keys: ["GROQ_API_KEY"],
+    baseUrl: "https://api.groq.com/openai/v1",
+    model: "whisper-large-v3-turbo",
+    modelEnv: "GROQ_STT_MODEL",
+    signupUrl: "https://console.groq.com/keys"
+  },
+  {
+    id: "together",
+    label: "Together Whisper",
+    kind: "openai",
+    keys: ["TOGETHER_API_KEY"],
+    baseUrl: "https://api.together.xyz/v1",
+    model: "openai/whisper-large-v3",
+    modelEnv: "TOGETHER_STT_MODEL",
+    signupUrl: "https://api.together.ai/settings/api-keys"
+  },
+  {
+    id: "deepinfra",
+    label: "DeepInfra Whisper",
+    kind: "openai",
+    keys: ["DEEPINFRA_API_KEY"],
+    baseUrl: "https://api.deepinfra.com/v1/openai",
+    model: "openai/whisper-large-v3",
+    modelEnv: "DEEPINFRA_STT_MODEL",
+    signupUrl: "https://deepinfra.com/dash/api_keys"
+  },
+  {
+    id: "deepgram",
+    label: "Deepgram",
+    kind: "deepgram",
+    keys: ["DEEPGRAM_API_KEY"],
+    baseUrl: "https://api.deepgram.com/v1",
+    model: "nova-3",
+    modelEnv: "DEEPGRAM_STT_MODEL",
+    signupUrl: "https://console.deepgram.com"
+  },
+  {
+    id: "elevenlabs",
+    label: "ElevenLabs Scribe",
+    kind: "elevenlabs",
+    keys: ["ELEVENLABS_API_KEY", "XI_API_KEY"],
+    baseUrl: "https://api.elevenlabs.io/v1",
+    model: "scribe_v1",
+    modelEnv: "ELEVENLABS_STT_MODEL",
+    signupUrl: "https://elevenlabs.io/app/settings/api-keys"
+  }
+];
+var TTS_SPECS = [
+  {
+    id: "openai",
+    label: "OpenAI TTS",
+    kind: "openai",
+    keys: ["OPENAI_API_KEY", "AI_API_KEY"],
+    baseUrl: "https://api.openai.com/v1",
+    model: "tts-1",
+    modelEnv: "OPENAI_TTS_MODEL",
+    voice: "alloy",
+    voiceEnv: "OPENAI_TTS_VOICE",
+    signupUrl: "https://platform.openai.com/api-keys"
+  },
+  {
+    id: "elevenlabs",
+    label: "ElevenLabs",
+    kind: "elevenlabs",
+    keys: ["ELEVENLABS_API_KEY", "XI_API_KEY"],
+    baseUrl: "https://api.elevenlabs.io/v1",
+    model: "eleven_multilingual_v2",
+    modelEnv: "ELEVENLABS_TTS_MODEL",
+    voice: "21m00Tcm4TlvDq8ikWAM",
+    voiceEnv: "ELEVENLABS_VOICE_ID",
+    signupUrl: "https://elevenlabs.io/app/settings/api-keys"
+  },
+  {
+    id: "deepgram",
+    label: "Deepgram Aura",
+    kind: "deepgram",
+    keys: ["DEEPGRAM_API_KEY"],
+    baseUrl: "https://api.deepgram.com/v1",
+    model: "aura-asteria-en",
+    modelEnv: "DEEPGRAM_TTS_MODEL",
+    signupUrl: "https://console.deepgram.com"
+  }
+];
+function customBaseInfo() {
+  const baseUrl = trimSlash(env("AI_BASE_URL"));
+  const isOpenAI = !baseUrl || /(^|\/\/)api\.openai\.com(\/|$)/.test(baseUrl);
+  return { baseUrl, isOpenAI };
+}
+function resolveChatProviders() {
+  const { baseUrl: customBase, isOpenAI } = customBaseInfo();
+  const resolved = [];
+  for (const spec of CHAT_SPECS) {
+    if (spec.id === "openai" && !isOpenAI) continue;
+    if (spec.id === "generic" && isOpenAI) continue;
+    const apiKey = spec.keys.length ? firstEnv(...spec.keys) : "";
+    if (spec.keys.length && !apiKey) continue;
+    let baseUrl = spec.baseUrlEnv ? trimSlash(env(spec.baseUrlEnv) || spec.baseUrl) : trimSlash(spec.baseUrl);
+    if (spec.id === "openai" && customBase) baseUrl = customBase;
+    if (spec.id === "generic" && !baseUrl) continue;
+    if (spec.id === "azure" && !baseUrl) continue;
+    if (spec.id === "ollama" && !env("OLLAMA_BASE_URL") && env("ENABLE_OLLAMA") !== "true") continue;
+    const model = (spec.modelEnv ? env(spec.modelEnv) : "") || (spec.id === "openai" ? env("AI_MODEL") : "") || spec.model;
+    resolved.push({ ...spec, apiKey, baseUrl, model });
+  }
+  return resolved;
+}
+function resolveSttProviders() {
+  const { isOpenAI } = customBaseInfo();
+  const resolved = [];
+  for (const spec of STT_SPECS) {
+    if (spec.id === "openai" && !isOpenAI) continue;
+    const apiKey = firstEnv(...spec.keys);
+    if (!apiKey) continue;
+    resolved.push({
+      ...spec,
+      apiKey,
+      baseUrl: trimSlash(spec.baseUrl),
+      model: (spec.modelEnv ? env(spec.modelEnv) : "") || spec.model
+    });
+  }
+  return resolved;
+}
+function resolveTtsProviders() {
+  const { isOpenAI } = customBaseInfo();
+  const resolved = [];
+  for (const spec of TTS_SPECS) {
+    if (spec.id === "openai" && !isOpenAI) continue;
+    const apiKey = firstEnv(...spec.keys);
+    if (!apiKey) continue;
+    resolved.push({
+      ...spec,
+      apiKey,
+      baseUrl: trimSlash(spec.baseUrl),
+      model: (spec.modelEnv ? env(spec.modelEnv) : "") || spec.model,
+      voice: (spec.voiceEnv ? env(spec.voiceEnv) : "") || spec.voice
+    });
+  }
+  return resolved;
+}
+function providerCatalog() {
+  const chat = resolveChatProviders();
+  const stt = resolveSttProviders();
+  const tts = resolveTtsProviders();
+  const activeChat = chat[0]?.id ?? null;
+  const chatInfos = CHAT_SPECS.map((spec) => {
+    const live = chat.find((p) => p.id === spec.id);
+    const capabilities = ["chat"];
+    if (spec.speech?.stt) capabilities.push("speech-to-text");
+    if (spec.speech?.tts) capabilities.push("text-to-speech");
+    return {
+      id: spec.id,
+      label: spec.label,
+      configured: Boolean(live),
+      active: spec.id === activeChat,
+      model: live?.model ?? null,
+      environment: spec.keys.length ? spec.keys : [spec.baseUrlEnv ?? ""],
+      capabilities,
+      signupUrl: spec.signupUrl
+    };
+  });
+  const speechInfos = [
+    ...STT_SPECS.map((spec) => ({
+      id: `${spec.id}-stt`,
+      label: spec.label,
+      configured: stt.some((p) => p.id === spec.id),
+      active: stt[0]?.id === spec.id,
+      model: stt.find((p) => p.id === spec.id)?.model ?? null,
+      environment: spec.keys,
+      capabilities: ["speech-to-text"],
+      signupUrl: spec.signupUrl
+    })),
+    ...TTS_SPECS.map((spec) => ({
+      id: `${spec.id}-tts`,
+      label: spec.label,
+      configured: tts.some((p) => p.id === spec.id),
+      active: tts[0]?.id === spec.id,
+      model: tts.find((p) => p.id === spec.id)?.model ?? null,
+      environment: spec.keys,
+      capabilities: ["text-to-speech"],
+      signupUrl: spec.signupUrl
+    }))
+  ];
+  return { chat: chatInfos, speech: speechInfos };
+}
+var QUICK_ENV_LIST = [
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GROQ_API_KEY",
+  "OPENROUTER_API_KEY",
+  "AI_API_KEY + AI_BASE_URL"
+];
+
+// server/config.ts
 var bool = (v) => (v ?? "").toLowerCase() === "true" || v === "1";
 var config = {
   port: Number(process.env.PORT || 3e3),
@@ -36,7 +452,7 @@ var config = {
     speakingPerDay: Number(process.env.FREE_SPEAKING_PER_DAY || 6)
   }
 };
-var aiConfigured = () => Boolean(config.ai.apiKey);
+var aiConfigured = () => resolveChatProviders().length > 0;
 var googleConfigured = () => Boolean(config.google.clientId && config.google.clientSecret);
 
 // server/db.ts
@@ -1671,54 +2087,161 @@ var seedMeta = { achievementCount: achievementDefs.length };
 // server/ai.ts
 var AIConfigError = class extends Error {
   code = "ai_not_configured";
+  constructor(message = "AI provider is not configured") {
+    super(message);
+    this.name = "AIConfigError";
+  }
 };
-var REQUIRED_ENV = ["AI_API_KEY", "AI_BASE_URL (optional)", "AI_MODEL (optional)"];
 function aiStatus() {
+  const chat = resolveChatProviders();
+  const stt = resolveSttProviders();
+  const tts = resolveTtsProviders();
   return {
-    configured: aiConfigured(),
-    provider: aiConfigured() ? new URL(config.ai.baseUrl).host : null,
-    model: aiConfigured() ? config.ai.model : null,
-    requiredEnvironment: REQUIRED_ENV,
-    speechRecognition: "browser",
-    speechSynthesis: "browser"
+    configured: chat.length > 0,
+    provider: chat[0]?.label ?? null,
+    providerId: chat[0]?.id ?? null,
+    model: chat[0]?.model ?? null,
+    fallbacks: chat.slice(1).map((p) => p.label),
+    speechRecognition: stt[0]?.label ?? "Browser speech recognition",
+    speechRecognitionMode: stt.length ? "server" : "browser",
+    speechSynthesis: tts[0]?.label ?? "Browser speech synthesis",
+    speechSynthesisMode: tts.length ? "server" : "browser",
+    requiredEnvironment: QUICK_ENV_LIST,
+    providers: providerCatalog()
   };
 }
-async function request(messages, opts = {}) {
-  if (!aiConfigured()) throw new AIConfigError("AI provider is not configured");
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 6e4);
-  try {
-    const res = await fetch(`${config.ai.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.ai.apiKey}`
-      },
-      body: JSON.stringify({
-        model: config.ai.model,
-        messages,
-        temperature: opts.temperature ?? 0.6,
-        max_tokens: opts.maxTokens ?? 900,
-        ...opts.json ? { response_format: { type: "json_object" } } : {}
-      }),
-      signal: controller.signal
-    });
-    if (!res.ok) {
-      const body = await res.text();
-      const detail = body.slice(0, 300);
-      const err = new Error(`AI provider returned ${res.status}: ${detail}`);
-      err.status = res.status === 401 || res.status === 403 ? 502 : 502;
-      throw err;
-    }
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) {
-      throw new Error("AI provider returned an empty response");
-    }
-    return content;
-  } finally {
-    clearTimeout(timeout);
+var AIProviderError = class extends Error {
+  status = 502;
+  providerId;
+  providerLabel;
+  upstreamStatus;
+  constructor(provider, upstreamStatus, detail) {
+    super(`${provider.label} returned ${upstreamStatus}: ${detail}`);
+    this.name = "AIProviderError";
+    this.providerId = provider.id;
+    this.providerLabel = provider.label;
+    this.upstreamStatus = upstreamStatus;
   }
+};
+function withTimeout(ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return { signal: controller.signal, done: () => clearTimeout(timer) };
+}
+function sanitize(detail) {
+  return detail.replace(/sk-[A-Za-z0-9_-]+/g, "sk-***").replace(/[A-Za-z0-9_-]{32,}/g, "***").slice(0, 240);
+}
+async function readError(res) {
+  const text = await res.text().catch(() => "");
+  return sanitize(text || res.statusText);
+}
+async function callOpenAI(provider, messages, opts) {
+  const isAzure = provider.id === "azure";
+  const url = isAzure ? `${provider.baseUrl}/openai/deployments/${encodeURIComponent(provider.model)}/chat/completions?api-version=${process.env.AZURE_OPENAI_API_VERSION || "2024-08-01-preview"}` : `${provider.baseUrl}/chat/completions`;
+  const headers = { "content-type": "application/json" };
+  if (isAzure) headers["api-key"] = provider.apiKey;
+  else headers.authorization = `Bearer ${provider.apiKey}`;
+  if (provider.id === "openrouter") {
+    headers["HTTP-Referer"] = process.env.APP_PUBLIC_URL || "https://novaenglish.ai";
+    headers["X-Title"] = "NOVA English AI";
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model: provider.model,
+      messages,
+      temperature: opts.temperature ?? 0.6,
+      max_tokens: opts.maxTokens ?? 900,
+      ...opts.json && provider.jsonMode ? { response_format: { type: "json_object" } } : {}
+    }),
+    signal: opts.signal
+  });
+  if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+  const data = await res.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content.trim()) throw new AIProviderError(provider, 502, "empty response");
+  return content;
+}
+async function callAnthropic(provider, messages, opts) {
+  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const rest = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
+  const res = await fetch(`${provider.baseUrl}/messages`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": provider.apiKey,
+      "anthropic-version": "2023-06-01"
+    },
+    body: JSON.stringify({
+      model: provider.model,
+      max_tokens: opts.maxTokens ?? 900,
+      temperature: opts.temperature ?? 0.6,
+      ...system ? { system } : {},
+      messages: rest.length ? rest : [{ role: "user", content: "Hello" }]
+    }),
+    signal: opts.signal
+  });
+  if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+  const data = await res.json();
+  const content = Array.isArray(data?.content) ? data.content.filter((part) => part?.type === "text").map((part) => part.text).join("") : "";
+  if (!content.trim()) throw new AIProviderError(provider, 502, "empty response");
+  return content;
+}
+async function callGemini(provider, messages, opts) {
+  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
+  const res = await fetch(
+    `${provider.baseUrl}/models/${encodeURIComponent(provider.model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...system ? { systemInstruction: { parts: [{ text: system }] } } : {},
+        contents: contents.length ? contents : [{ role: "user", parts: [{ text: "Hello" }] }],
+        generationConfig: {
+          temperature: opts.temperature ?? 0.6,
+          maxOutputTokens: opts.maxTokens ?? 900,
+          ...opts.json && provider.jsonMode ? { responseMimeType: "application/json" } : {}
+        }
+      }),
+      signal: opts.signal
+    }
+  );
+  if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+  const data = await res.json();
+  const content = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts.map((p) => p?.text ?? "").join("") : "";
+  if (!content.trim()) throw new AIProviderError(provider, 502, "empty response");
+  return content;
+}
+async function callProvider(provider, messages, opts) {
+  if (provider.kind === "anthropic") return callAnthropic(provider, messages, opts);
+  if (provider.kind === "gemini") return callGemini(provider, messages, opts);
+  return callOpenAI(provider, messages, opts);
+}
+async function request(messages, opts = {}) {
+  const providers = resolveChatProviders();
+  if (!providers.length) throw new AIConfigError();
+  const failures = [];
+  for (const provider of providers) {
+    const timeout = withTimeout(6e4);
+    try {
+      const text = await callProvider(provider, messages, { ...opts, signal: timeout.signal });
+      if (providers.length > 1 && provider !== providers[0]) {
+        console.warn(`ai: fell back to ${provider.label}`);
+      }
+      return text;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "unknown error";
+      failures.push(`${provider.label}: ${detail}`);
+      console.warn(`ai: ${provider.label} failed \u2014 ${detail}`);
+    } finally {
+      timeout.done();
+    }
+  }
+  const err = new Error(`Every configured AI provider failed. ${failures.join(" | ")}`);
+  err.status = 502;
+  throw err;
 }
 function parseJson(raw) {
   const cleaned = raw.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
@@ -1744,6 +2267,120 @@ async function aiJson(messages, opts = {}) {
     );
     return parseJson(repaired);
   }
+}
+async function transcribeWith(provider, audio, mime, language) {
+  const timeout = withTimeout(6e4);
+  try {
+    if (provider.kind === "deepgram") {
+      const params = new URLSearchParams({ model: provider.model, smart_format: "true", punctuate: "true" });
+      if (language) params.set("language", language);
+      const res2 = await fetch(`${provider.baseUrl}/listen?${params.toString()}`, {
+        method: "POST",
+        headers: { authorization: `Token ${provider.apiKey}`, "content-type": mime || "audio/webm" },
+        body: new Uint8Array(audio),
+        signal: timeout.signal
+      });
+      if (!res2.ok) throw new AIProviderError(provider, res2.status, await readError(res2));
+      const data2 = await res2.json();
+      const text2 = data2?.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? "";
+      return String(text2);
+    }
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(audio)], { type: mime || "audio/webm" }), "speech.webm");
+    form.append("model", provider.model);
+    if (language) form.append("language", language.split("-")[0]);
+    const url = provider.kind === "elevenlabs" ? `${provider.baseUrl}/speech-to-text` : `${provider.baseUrl}/audio/transcriptions`;
+    const headers = provider.kind === "elevenlabs" ? { "xi-api-key": provider.apiKey } : { authorization: `Bearer ${provider.apiKey}` };
+    if (provider.kind === "elevenlabs") form.append("model_id", provider.model);
+    const res = await fetch(url, { method: "POST", headers, body: form, signal: timeout.signal });
+    if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+    const data = await res.json();
+    const text = provider.kind === "elevenlabs" ? data?.text : data?.text;
+    return typeof text === "string" ? text : "";
+  } finally {
+    timeout.done();
+  }
+}
+async function transcribeAudio(audio, mime, language) {
+  const providers = resolveSttProviders();
+  if (!providers.length) return null;
+  const failures = [];
+  for (const provider of providers) {
+    try {
+      const text = (await transcribeWith(provider, audio, mime, language)).trim();
+      if (text) return { text, provider: provider.label, model: provider.model };
+      failures.push(`${provider.label}: empty transcript`);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "unknown error";
+      failures.push(`${provider.label}: ${detail}`);
+      console.warn(`stt: ${provider.label} failed \u2014 ${detail}`);
+    }
+  }
+  throw new Error(`Speech recognition failed. ${failures.join(" | ")}`);
+}
+async function synthesizeWith(provider, text, speed) {
+  const timeout = withTimeout(6e4);
+  try {
+    if (provider.kind === "elevenlabs") {
+      const res2 = await fetch(`${provider.baseUrl}/text-to-speech/${provider.voice}?output_format=mp3_44100_128`, {
+        method: "POST",
+        headers: { "xi-api-key": provider.apiKey, "content-type": "application/json", accept: "audio/mpeg" },
+        body: JSON.stringify({
+          text,
+          model_id: provider.model,
+          voice_settings: { stability: 0.5, similarity_boost: 0.75 }
+        }),
+        signal: timeout.signal
+      });
+      if (!res2.ok) throw new AIProviderError(provider, res2.status, await readError(res2));
+      return Buffer.from(await res2.arrayBuffer());
+    }
+    if (provider.kind === "deepgram") {
+      const res2 = await fetch(`${provider.baseUrl}/speak?model=${encodeURIComponent(provider.model)}`, {
+        method: "POST",
+        headers: { authorization: `Token ${provider.apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+        signal: timeout.signal
+      });
+      if (!res2.ok) throw new AIProviderError(provider, res2.status, await readError(res2));
+      return Buffer.from(await res2.arrayBuffer());
+    }
+    const res = await fetch(`${provider.baseUrl}/audio/speech`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${provider.apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: provider.model,
+        voice: provider.voice,
+        input: text,
+        response_format: "mp3",
+        ...speed && speed !== 1 ? { speed } : {}
+      }),
+      signal: timeout.signal
+    });
+    if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+    return Buffer.from(await res.arrayBuffer());
+  } finally {
+    timeout.done();
+  }
+}
+async function synthesizeSpeech(text, speed = 1) {
+  const providers = resolveTtsProviders();
+  if (!providers.length) return null;
+  const clean = text.replace(/[*_`#]/g, "").slice(0, 4e3).trim();
+  if (!clean) throw new Error("Nothing to speak");
+  const failures = [];
+  for (const provider of providers) {
+    try {
+      const audio = await synthesizeWith(provider, clean, speed);
+      if (audio.length > 0) return { audio, mime: "audio/mpeg", provider: provider.label, model: provider.model };
+      failures.push(`${provider.label}: empty audio`);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "unknown error";
+      failures.push(`${provider.label}: ${detail}`);
+      console.warn(`tts: ${provider.label} failed \u2014 ${detail}`);
+    }
+  }
+  throw new Error(`Voice synthesis failed. ${failures.join(" | ")}`);
 }
 var LANGUAGE_NAMES = {
   Telugu: "Telugu",
@@ -2449,6 +3086,92 @@ var aiRouter = Router3();
 aiRouter.use(requireAuth);
 aiRouter.get("/status", (_req, res) => {
   res.json(aiStatus());
+});
+var VOICE_ENV = ["OPENAI_API_KEY", "GROQ_API_KEY", "DEEPGRAM_API_KEY", "ELEVENLABS_API_KEY"];
+aiRouter.get("/providers", (_req, res) => {
+  const status = aiStatus();
+  res.json({
+    configured: status.configured,
+    active: status.provider,
+    model: status.model,
+    fallbacks: status.fallbacks,
+    speech: {
+      recognition: status.speechRecognition,
+      recognitionMode: status.speechRecognitionMode,
+      synthesis: status.speechSynthesis,
+      synthesisMode: status.speechSynthesisMode
+    },
+    requiredEnvironment: status.requiredEnvironment,
+    chat: status.providers.chat,
+    voice: status.providers.speech
+  });
+});
+aiRouter.post("/transcribe", async (req, res) => {
+  const userId = req.user.id;
+  if (!rateLimit(`stt:${userId}`, 30, 6e4)) return tooMany(res);
+  const audio = typeof req.body?.audio === "string" ? req.body.audio : "";
+  if (audio.length < 32) {
+    return res.status(400).json({ error: "invalid_request", message: "No audio was received. Please record again." });
+  }
+  let buffer;
+  try {
+    buffer = Buffer.from(audio, "base64");
+  } catch {
+    return res.status(400).json({ error: "invalid_request", message: "The audio could not be read." });
+  }
+  if (!buffer.length) return res.status(400).json({ error: "invalid_request", message: "The audio was empty." });
+  if (buffer.length > 8e6) {
+    return res.status(413).json({ error: "too_large", message: "That recording is too long. Please keep it under 60 seconds." });
+  }
+  try {
+    const result = await transcribeAudio(
+      buffer,
+      typeof req.body?.mime === "string" ? req.body.mime : "audio/webm",
+      typeof req.body?.language === "string" ? req.body.language : void 0
+    );
+    if (!result) {
+      return res.status(503).json({
+        error: "ai_not_configured",
+        message: "Server speech recognition is not configured. NOVA will use your browser recogniser instead.",
+        requiredEnvironment: VOICE_ENV,
+        fallback: "browser"
+      });
+    }
+    res.json({ text: result.text, provider: result.provider, model: result.model, mode: "server" });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Speech recognition failed.";
+    res.status(502).json({ error: "stt_failed", message, requiredEnvironment: VOICE_ENV, fallback: "browser" });
+  }
+});
+aiRouter.post("/speak", async (req, res) => {
+  const userId = req.user.id;
+  if (!rateLimit(`tts:${userId}`, 40, 6e4)) return tooMany(res);
+  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  if (!text) return res.status(400).json({ error: "invalid_request", message: "There is no text to speak." });
+  if (text.length > 4e3) return res.status(400).json({ error: "invalid_request", message: "Please keep the text under 4000 characters." });
+  const speedRaw = Number(req.body?.speed);
+  const speed = Number.isFinite(speedRaw) ? Math.min(1.5, Math.max(0.5, speedRaw)) : 1;
+  try {
+    const result = await synthesizeSpeech(text, speed);
+    if (!result) {
+      return res.status(503).json({
+        error: "ai_not_configured",
+        message: "Server voice is not configured. NOVA will use your browser voice instead.",
+        requiredEnvironment: VOICE_ENV,
+        fallback: "browser"
+      });
+    }
+    res.json({
+      audio: result.audio.toString("base64"),
+      mime: result.mime,
+      provider: result.provider,
+      model: result.model,
+      mode: "server"
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Voice synthesis failed.";
+    res.status(502).json({ error: "tts_failed", message, requiredEnvironment: VOICE_ENV, fallback: "browser" });
+  }
 });
 function tooMany(res) {
   return res.status(429).json({ error: "rate_limited", message: "That was fast! Please wait a few seconds and try again." });
