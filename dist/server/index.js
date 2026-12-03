@@ -48,7 +48,7 @@ var CHAT_SPECS = [
     kind: "gemini",
     keys: ["GEMINI_API_KEY", "GOOGLE_AI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    model: "gemini-2.0-flash",
+    model: "gemini-3.8-flash",
     modelEnv: "GEMINI_MODEL",
     jsonMode: true,
     signupUrl: "https://aistudio.google.com/app/apikey"
