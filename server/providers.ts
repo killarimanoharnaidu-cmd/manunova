@@ -98,7 +98,9 @@ export const CHAT_SPECS: ChatSpec[] = [
     kind: 'openai',
     keys: ['GROQ_API_KEY'],
     baseUrl: 'https://api.groq.com/openai/v1',
-    model: 'llama-3.3-70b-versatile',
+    // Groq retires model ids (llama-3.3-70b-versatile now returns 404), so this
+    // points at a model the current catalog serves; override with GROQ_MODEL.
+    model: 'openai/gpt-oss-120b',
     modelEnv: 'GROQ_MODEL',
     jsonMode: true,
     signupUrl: 'https://console.groq.com/keys',
