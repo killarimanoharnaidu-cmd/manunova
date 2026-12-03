@@ -246,7 +246,9 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
       // The free tier is a per-project daily quota, so fanning out across more
       // models only burns the remaining allowance. Stop and explain instead.
       const wait = (detail.match(/retry in ([0-9hms.]+)/i) ?? [])[1];
-      const daily = /per day|RESOURCE_EXHAUSTED|free_tier/i.test(detail);
+      // readError() truncates Google's detail, so match the wording that survives
+      // truncation ("You exceeded your current quota ... billing details").
+      const daily = /quota|billing|per day|RESOURCE_EXHAUSTED|free_tier/i.test(detail);
       throw new AIProviderError(
         provider,
         429,
