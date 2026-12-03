@@ -85,7 +85,9 @@ export const CHAT_SPECS: ChatSpec[] = [
     kind: 'gemini',
     keys: ['GEMINI_API_KEY', 'GOOGLE_AI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'],
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    model: 'gemini-3.8-flash',
+    // The "-latest" alias always points at Google's current flash model, so it
+    // survives the model retirements that broke earlier fixed names.
+    model: 'gemini-flash-latest',
     modelEnv: 'GEMINI_MODEL',
     jsonMode: true,
     signupUrl: 'https://aistudio.google.com/app/apikey',
