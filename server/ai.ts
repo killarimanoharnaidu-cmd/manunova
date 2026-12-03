@@ -167,25 +167,46 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
     .map((m) => m.trim())
     .filter(Boolean);
 
-  const body = JSON.stringify({
-    ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-    contents: contents.length ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }],
-    generationConfig: {
-      temperature: opts.temperature ?? 0.6,
-      maxOutputTokens: opts.maxTokens ?? 900,
-      ...(opts.json && provider.jsonMode ? { responseMimeType: 'application/json' } : {}),
-    },
-  });
+  const baseContents: any[] = contents.length ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }];
+
+  // Some Gemini models reject systemInstruction (400 "Developer instruction is
+  // not enabled"), so the teacher persona can be folded into the first turn.
+  const buildBody = (useSystemInstruction: boolean, json: boolean) => {
+    const bodyContents =
+      !useSystemInstruction && system
+        ? baseContents.map((c, i) =>
+            i === 0 ? { role: c.role, parts: [{ text: `${system}\n\n${c.parts?.[0]?.text ?? ''}` }] } : c,
+          )
+        : baseContents;
+    return JSON.stringify({
+      ...(useSystemInstruction && system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      contents: bodyContents,
+      generationConfig: {
+        temperature: opts.temperature ?? 0.6,
+        maxOutputTokens: opts.maxTokens ?? 900,
+        ...(json && provider.jsonMode ? { responseMimeType: 'application/json' } : {}),
+      },
+    });
+  };
 
   let lastError: AIProviderError | undefined;
 
   // Google retires model names (404) and briefly overloads them (503), so a
   // single model is not reliable: try the configured name, then any fallbacks,
   // then whatever models this key may actually use.
-  const attempt = async (model: string): Promise<string | null> => {
+  const attempt = async (
+    model: string,
+    useSystemInstruction = true,
+    json = true,
+  ): Promise<string | null> => {
     const res = await fetch(
       `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
-      { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: opts.signal },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: buildBody(useSystemInstruction, json),
+        signal: opts.signal,
+      },
     );
 
     if (res.ok) {
@@ -199,7 +220,19 @@ async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts:
     }
 
     const status = res.status;
-    lastError = new AIProviderError(provider, status, await readError(res));
+    const detail = await readError(res);
+    lastError = new AIProviderError(provider, status, detail);
+
+    if (status === 400) {
+      // This model may refuse a system prompt or a JSON response mode.
+      if (useSystemInstruction && system && /instruction/i.test(detail)) {
+        return attempt(model, false, json);
+      }
+      if (json && provider.jsonMode && /(response_?mime|json)/i.test(detail)) {
+        return attempt(model, useSystemInstruction, false);
+      }
+      return null;
+    }
     // 404 = retired model, 429/5xx = overloaded: another model may work.
     if (status === 404 || status === 429 || status >= 500) return null;
     throw lastError;
