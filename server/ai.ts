@@ -1,63 +1,232 @@
-import { config, aiConfigured } from './config';
+import {
+  QUICK_ENV_LIST,
+  providerCatalog,
+  resolveChatProviders,
+  resolveSttProviders,
+  resolveTtsProviders,
+  type ResolvedChat,
+  type ResolvedSpeech,
+} from './providers';
 
 export class AIConfigError extends Error {
   code = 'ai_not_configured';
+  constructor(message = 'AI provider is not configured') {
+    super(message);
+    this.name = 'AIConfigError';
+  }
 }
 
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
-const REQUIRED_ENV = ['AI_API_KEY', 'AI_BASE_URL (optional)', 'AI_MODEL (optional)'];
+export type AIStatus = {
+  configured: boolean;
+  provider: string | null;
+  providerId: string | null;
+  model: string | null;
+  fallbacks: string[];
+  speechRecognition: string;
+  speechRecognitionMode: 'server' | 'browser';
+  speechSynthesis: string;
+  speechSynthesisMode: 'server' | 'browser';
+  requiredEnvironment: string[];
+  providers: ReturnType<typeof providerCatalog>;
+};
 
-export function aiStatus() {
+export function aiStatus(): AIStatus {
+  const chat = resolveChatProviders();
+  const stt = resolveSttProviders();
+  const tts = resolveTtsProviders();
+
   return {
-    configured: aiConfigured(),
-    provider: aiConfigured() ? new URL(config.ai.baseUrl).host : null,
-    model: aiConfigured() ? config.ai.model : null,
-    requiredEnvironment: REQUIRED_ENV,
-    speechRecognition: 'browser',
-    speechSynthesis: 'browser',
+    configured: chat.length > 0,
+    provider: chat[0]?.label ?? null,
+    providerId: chat[0]?.id ?? null,
+    model: chat[0]?.model ?? null,
+    fallbacks: chat.slice(1).map((p) => p.label),
+    speechRecognition: stt[0]?.label ?? 'Browser speech recognition',
+    speechRecognitionMode: stt.length ? 'server' : 'browser',
+    speechSynthesis: tts[0]?.label ?? 'Browser speech synthesis',
+    speechSynthesisMode: tts.length ? 'server' : 'browser',
+    requiredEnvironment: QUICK_ENV_LIST,
+    providers: providerCatalog(),
   };
 }
 
-async function request(messages: ChatMessage[], opts: { json?: boolean; temperature?: number; maxTokens?: number } = {}) {
-  if (!aiConfigured()) throw new AIConfigError('AI provider is not configured');
+export function aiConfiguredAny() {
+  return resolveChatProviders().length > 0;
+}
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60_000);
-  try {
-    const res = await fetch(`${config.ai.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${config.ai.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: config.ai.model,
-        messages,
-        temperature: opts.temperature ?? 0.6,
-        max_tokens: opts.maxTokens ?? 900,
-        ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
-      }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const body = await res.text();
-      const detail = body.slice(0, 300);
-      const err = new Error(`AI provider returned ${res.status}: ${detail}`) as Error & { status?: number };
-      err.status = res.status === 401 || res.status === 403 ? 502 : 502;
-      throw err;
-    }
-
-    const data: any = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content !== 'string' || !content.trim()) {
-      throw new Error('AI provider returned an empty response');
-    }
-    return content;
-  } finally {
-    clearTimeout(timeout);
+/** Thrown when a provider answers with an auth/quota problem so the UI can say so. */
+export class AIProviderError extends Error {
+  status = 502;
+  providerId: string;
+  providerLabel: string;
+  upstreamStatus: number;
+  constructor(provider: { id: string; label: string }, upstreamStatus: number, detail: string) {
+    super(`${provider.label} returned ${upstreamStatus}: ${detail}`);
+    this.name = 'AIProviderError';
+    this.providerId = provider.id;
+    this.providerLabel = provider.label;
+    this.upstreamStatus = upstreamStatus;
   }
+}
+
+function withTimeout(ms: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return { signal: controller.signal, done: () => clearTimeout(timer) };
+}
+
+function sanitize(detail: string) {
+  return detail.replace(/sk-[A-Za-z0-9_-]+/g, 'sk-***').replace(/[A-Za-z0-9_-]{32,}/g, '***').slice(0, 240);
+}
+
+async function readError(res: Response) {
+  const text = await res.text().catch(() => '');
+  return sanitize(text || res.statusText);
+}
+
+// ------------------------------------------------------------------ chat calls
+
+async function callOpenAI(provider: ResolvedChat, messages: ChatMessage[], opts: CallOpts) {
+  const isAzure = provider.id === 'azure';
+  const url = isAzure
+    ? `${provider.baseUrl}/openai/deployments/${encodeURIComponent(provider.model)}/chat/completions?api-version=${process.env.AZURE_OPENAI_API_VERSION || '2024-08-01-preview'}`
+    : `${provider.baseUrl}/chat/completions`;
+
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (isAzure) headers['api-key'] = provider.apiKey;
+  else headers.authorization = `Bearer ${provider.apiKey}`;
+  if (provider.id === 'openrouter') {
+    headers['HTTP-Referer'] = process.env.APP_PUBLIC_URL || 'https://novaenglish.ai';
+    headers['X-Title'] = 'NOVA English AI';
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: provider.model,
+      messages,
+      temperature: opts.temperature ?? 0.6,
+      max_tokens: opts.maxTokens ?? 900,
+      ...(opts.json && provider.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+    }),
+    signal: opts.signal,
+  });
+
+  if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+
+  const data: any = await res.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string' || !content.trim()) throw new AIProviderError(provider, 502, 'empty response');
+  return content;
+}
+
+async function callAnthropic(provider: ResolvedChat, messages: ChatMessage[], opts: CallOpts) {
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const rest = messages
+    .filter((m) => m.role !== 'system')
+    .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+
+  const res = await fetch(`${provider.baseUrl}/messages`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': provider.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: provider.model,
+      max_tokens: opts.maxTokens ?? 900,
+      temperature: opts.temperature ?? 0.6,
+      ...(system ? { system } : {}),
+      messages: rest.length ? rest : [{ role: 'user', content: 'Hello' }],
+    }),
+    signal: opts.signal,
+  });
+
+  if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+
+  const data: any = await res.json();
+  const content = Array.isArray(data?.content)
+    ? data.content.filter((part: any) => part?.type === 'text').map((part: any) => part.text).join('')
+    : '';
+  if (!content.trim()) throw new AIProviderError(provider, 502, 'empty response');
+  return content;
+}
+
+async function callGemini(provider: ResolvedChat, messages: ChatMessage[], opts: CallOpts) {
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const contents = messages
+    .filter((m) => m.role !== 'system')
+    .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+
+  const res = await fetch(
+    `${provider.baseUrl}/models/${encodeURIComponent(provider.model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        contents: contents.length ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }],
+        generationConfig: {
+          temperature: opts.temperature ?? 0.6,
+          maxOutputTokens: opts.maxTokens ?? 900,
+          ...(opts.json && provider.jsonMode ? { responseMimeType: 'application/json' } : {}),
+        },
+      }),
+      signal: opts.signal,
+    },
+  );
+
+  if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+
+  const data: any = await res.json();
+  const content = Array.isArray(data?.candidates?.[0]?.content?.parts)
+    ? data.candidates[0].content.parts.map((p: any) => p?.text ?? '').join('')
+    : '';
+  if (!content.trim()) throw new AIProviderError(provider, 502, 'empty response');
+  return content;
+}
+
+type CallOpts = { json?: boolean; temperature?: number; maxTokens?: number; signal?: AbortSignal };
+
+async function callProvider(provider: ResolvedChat, messages: ChatMessage[], opts: CallOpts) {
+  if (provider.kind === 'anthropic') return callAnthropic(provider, messages, opts);
+  if (provider.kind === 'gemini') return callGemini(provider, messages, opts);
+  return callOpenAI(provider, messages, opts);
+}
+
+/**
+ * Try each configured chat provider in priority order. The first success wins;
+ * a failing provider is skipped so one bad key never breaks the tutor.
+ */
+async function request(messages: ChatMessage[], opts: CallOpts = {}) {
+  const providers = resolveChatProviders();
+  if (!providers.length) throw new AIConfigError();
+
+  const failures: string[] = [];
+  for (const provider of providers) {
+    const timeout = withTimeout(60_000);
+    try {
+      const text = await callProvider(provider, messages, { ...opts, signal: timeout.signal });
+      if (providers.length > 1 && provider !== providers[0]) {
+        console.warn(`ai: fell back to ${provider.label}`);
+      }
+      return text;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      failures.push(`${provider.label}: ${detail}`);
+      console.warn(`ai: ${provider.label} failed — ${detail}`);
+    } finally {
+      timeout.done();
+    }
+  }
+
+  const err = new Error(`Every configured AI provider failed. ${failures.join(' | ')}`) as Error & { status?: number };
+  err.status = 502;
+  throw err;
 }
 
 export async function aiText(messages: ChatMessage[], opts: { temperature?: number; maxTokens?: number } = {}) {
@@ -93,6 +262,150 @@ export async function aiJson<T>(messages: ChatMessage[], opts: { temperature?: n
     );
     return parseJson<T>(repaired);
   }
+}
+
+// ------------------------------------------------------- speech-to-text (STT)
+
+export type TranscriptionResult = { text: string; provider: string; model: string };
+
+async function transcribeWith(provider: ResolvedSpeech, audio: Buffer, mime: string, language?: string) {
+  const timeout = withTimeout(60_000);
+  try {
+    if (provider.kind === 'deepgram') {
+      const params = new URLSearchParams({ model: provider.model, smart_format: 'true', punctuate: 'true' });
+      if (language) params.set('language', language);
+      const res = await fetch(`${provider.baseUrl}/listen?${params.toString()}`, {
+        method: 'POST',
+        headers: { authorization: `Token ${provider.apiKey}`, 'content-type': mime || 'audio/webm' },
+        body: new Uint8Array(audio),
+        signal: timeout.signal,
+      });
+      if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+      const data: any = await res.json();
+      const text = data?.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? '';
+      return String(text);
+    }
+
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(audio)], { type: mime || 'audio/webm' }), 'speech.webm');
+    form.append('model', provider.model);
+    if (language) form.append('language', language.split('-')[0]);
+
+    const url = provider.kind === 'elevenlabs' ? `${provider.baseUrl}/speech-to-text` : `${provider.baseUrl}/audio/transcriptions`;
+    const headers: Record<string, string> =
+      provider.kind === 'elevenlabs' ? { 'xi-api-key': provider.apiKey } : { authorization: `Bearer ${provider.apiKey}` };
+    if (provider.kind === 'elevenlabs') form.append('model_id', provider.model);
+
+    const res = await fetch(url, { method: 'POST', headers, body: form, signal: timeout.signal });
+    if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+
+    const data: any = await res.json();
+    const text = provider.kind === 'elevenlabs' ? data?.text : data?.text;
+    return typeof text === 'string' ? text : '';
+  } finally {
+    timeout.done();
+  }
+}
+
+/** Server-side speech recognition. Returns null when no STT provider is configured. */
+export async function transcribeAudio(
+  audio: Buffer,
+  mime: string,
+  language?: string,
+): Promise<TranscriptionResult | null> {
+  const providers = resolveSttProviders();
+  if (!providers.length) return null;
+
+  const failures: string[] = [];
+  for (const provider of providers) {
+    try {
+      const text = (await transcribeWith(provider, audio, mime, language)).trim();
+      if (text) return { text, provider: provider.label, model: provider.model };
+      failures.push(`${provider.label}: empty transcript`);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      failures.push(`${provider.label}: ${detail}`);
+      console.warn(`stt: ${provider.label} failed — ${detail}`);
+    }
+  }
+
+  throw new Error(`Speech recognition failed. ${failures.join(' | ')}`);
+}
+
+// ------------------------------------------------------- text-to-speech (TTS)
+
+export type SpeechResult = { audio: Buffer; mime: string; provider: string; model: string };
+
+async function synthesizeWith(provider: ResolvedSpeech, text: string, speed: number) {
+  const timeout = withTimeout(60_000);
+  try {
+    if (provider.kind === 'elevenlabs') {
+      const res = await fetch(`${provider.baseUrl}/text-to-speech/${provider.voice}?output_format=mp3_44100_128`, {
+        method: 'POST',
+        headers: { 'xi-api-key': provider.apiKey, 'content-type': 'application/json', accept: 'audio/mpeg' },
+        body: JSON.stringify({
+          text,
+          model_id: provider.model,
+          voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+        }),
+        signal: timeout.signal,
+      });
+      if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+      return Buffer.from(await res.arrayBuffer());
+    }
+
+    if (provider.kind === 'deepgram') {
+      const res = await fetch(`${provider.baseUrl}/speak?model=${encodeURIComponent(provider.model)}`, {
+        method: 'POST',
+        headers: { authorization: `Token ${provider.apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ text }),
+        signal: timeout.signal,
+      });
+      if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+      return Buffer.from(await res.arrayBuffer());
+    }
+
+    const res = await fetch(`${provider.baseUrl}/audio/speech`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${provider.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: provider.model,
+        voice: provider.voice,
+        input: text,
+        response_format: 'mp3',
+        ...(speed && speed !== 1 ? { speed } : {}),
+      }),
+      signal: timeout.signal,
+    });
+    if (!res.ok) throw new AIProviderError(provider, res.status, await readError(res));
+    return Buffer.from(await res.arrayBuffer());
+  } finally {
+    timeout.done();
+  }
+}
+
+/** Server-side voice synthesis. Returns null when no TTS provider is configured. */
+export async function synthesizeSpeech(text: string, speed = 1): Promise<SpeechResult | null> {
+  const providers = resolveTtsProviders();
+  if (!providers.length) return null;
+
+  const clean = text.replace(/[*_`#]/g, '').slice(0, 4000).trim();
+  if (!clean) throw new Error('Nothing to speak');
+
+  const failures: string[] = [];
+  for (const provider of providers) {
+    try {
+      const audio = await synthesizeWith(provider, clean, speed);
+      if (audio.length > 0) return { audio, mime: 'audio/mpeg', provider: provider.label, model: provider.model };
+      failures.push(`${provider.label}: empty audio`);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      failures.push(`${provider.label}: ${detail}`);
+      console.warn(`tts: ${provider.label} failed — ${detail}`);
+    }
+  }
+
+  throw new Error(`Voice synthesis failed. ${failures.join(' | ')}`);
 }
 
 export const LANGUAGE_NAMES: Record<string, string> = {
